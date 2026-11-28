@@ -166,6 +166,11 @@ def release_notes(version, repository, revision, private=False, *, artwork_revis
                    '- Edit leaderboard nicknames directly from the profile card.\n'
                    '- Complete verified updates in-app with one click, including incomplete portable folders.\n'
                    '- See a clear summary of improvements after an update finishes.\n')
+    elif version == '0.4.10':
+        changes = ('- Install ClickPulse on Windows with a guided setup package.\n'
+                   '- Share daily activity with a redesigned report card and clearer date ranges.\n'
+                   '- Recognize leaderboard achievements with a more expressive honor-tier hierarchy.\n'
+                   '- Copy generated share cards to the Windows clipboard reliably.\n')
     return f'''Local keyboard and mouse activity statistics. Fully offline.
 {access}
 ## Downloads

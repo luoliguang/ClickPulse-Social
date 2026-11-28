@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.10 · 2026-11-29
+
+### New
+
+- Install ClickPulse on Windows with a guided setup package while keeping the portable ZIP available.
+
+### Improved
+
+- Share daily activity with a redesigned report card, clearer date ranges and more reliable image export.
+- Recognize leaderboard achievements with a more expressive honor-tier hierarchy.
+- Keep table headings visible while scrolling long ranking lists.
+
+### Fixed
+
+- Copy generated share cards to the Windows clipboard reliably.
+
 ## 0.4.9 · 2026-11-28
 
 ### New
