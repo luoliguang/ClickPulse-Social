@@ -130,7 +130,7 @@ h2 {font-size:13px;font-weight:650;margin:0;letter-spacing:.1px}
 .heat-level {width:9px;height:9px;border-radius:2px;display:inline-block}
 .table-wrap {max-height:370px;overflow:auto;margin-top:22px}
 table {border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-th {text-align:right;background:#f1f5fc;color:#617b9f;font-size:10px;font-weight:550;position:sticky;top:0}
+th {text-align:right;background:#f1f5fc;color:#617b9f;font-size:10px;font-weight:550;position:sticky;top:0;z-index:1}
 td {font:11px var(--sans);font-variant-numeric:tabular-nums;color:#4d6486;text-align:right}td,th {padding:12px 16px;border-bottom:1px solid #e9eff8}
 td:first-child,th:first-child {text-align:left}tbody tr {transition:background-color .15s}tbody tr:hover {background:#f6f9ff}
 .pill {background:#edf4ff;color:#3b70ba;font-size:9px;padding:5px 8px;border-radius:4px}
