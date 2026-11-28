@@ -877,14 +877,15 @@ test('demo leaderboard role stays selectable and local across refreshes and lang
   assert.equal(select.value,'designer');
   assert.equal(a.get('leaderboard-rows').children[0].children[1].children[0].children[2].textContent,'设计师');
 });
-test('leaderboard honors derive from live rank and follow the selected period',()=>{
+test('leaderboard honors derive from activity totals with 5000 as the workhorse boundary',()=>{
   const a=app(),sent=[];a.window.ipc.postMessage=message=>sent.push(JSON.parse(message));
-  const titles=['king','intense','warrior','dedicated','steady','focused','light'];
-  const board=period=>({profile:{joined:false},board:{period,entries:titles.map((key,index)=>({rank:index+1,member_id:'member-'+index,nickname:'Member '+index,role:'other',keyboard:20-index,mouse:10-index,total:30-index})),starts_on:'2026-11-16',ends_on:'2026-11-16',page:1,total_pages:1,total_entries:7}});
+  const totals=[10000,7500,5000,4999,2500,2499,1000,999,0,-1];
+  const titles=['king','intense','warrior','dedicated','dedicated','steady','steady','focused','focused','focused'];
+  const board=period=>({profile:{joined:false},board:{period,entries:totals.map((total,index)=>({rank:index+1,member_id:'member-'+index,nickname:'Member '+index,role:'other',keyboard:total,mouse:0,total})),starts_on:'2026-11-16',ends_on:'2026-11-16',page:1,total_pages:1,total_entries:totals.length}});
   a.window.receiveLeaderboard(board('today'));
   const honorLabel=row=>row.children[2].children[0].children[1].textContent;
   assert.deepEqual(a.get('leaderboard-rows').children.map(honorLabel),titles.map(key=>messages.en['leaderboard.honor.'+key]));
-  assert.match(a.get('leaderboard-rows').children[0].children[2].children[0].dataset.tooltip,/Rank #1/);
+  assert.match(a.get('leaderboard-rows').children[2].children[2].children[0].dataset.tooltip,/5,000 activity · Rank #3/);
   assert.equal(a.get('leaderboard-honor-heading').textContent,messages.en['leaderboard.honor_today']);
   sent.length=0;a.leaderboardPeriods[1].fire();
   assert.equal(a.get('leaderboard-honor-heading').textContent,messages.en['leaderboard.honor_week']);
@@ -892,7 +893,8 @@ test('leaderboard honors derive from live rank and follow the selected period',(
   a.window.receiveLeaderboard(1,board('week'));
   a.window.receiveView({locale:'zh-CN',language_preference:'zh-CN'});
   assert.equal(a.get('leaderboard-honor-heading').textContent,messages['zh-CN']['leaderboard.honor_week']);
-  assert.equal(honorLabel(a.get('leaderboard-rows').children[0]),messages['zh-CN']['leaderboard.honor.king']);
+  assert.equal(honorLabel(a.get('leaderboard-rows').children[2]),messages['zh-CN']['leaderboard.honor.warrior']);
+  assert.equal(honorLabel(a.get('leaderboard-rows').children[3]),messages['zh-CN']['leaderboard.honor.dedicated']);
 });
 test('uploaded leaderboard avatars never retain default initials',()=>{
   const a=app();

@@ -242,14 +242,14 @@ const LEADERBOARD_REQUEST_TIMEOUT=30000;
 let leaderboardPeriod='today',leaderboardBusy=false,leaderboardEditing=false,leaderboardRenamePending=false,leaderboardRenameValue='',demoLeaderboardRole=null,leaderboardState={profile:{joined:false},board:null},leaderboardPage=0,leaderboardRequestTimer=null,leaderboardRequestId=0,leaderboardBackgroundRequestId=0,leaderboardDevicesRequestId=0;
 const LEADERBOARD_ROLES=['developer','designer','product_manager','operations','marketing','data','engineer','researcher','teacher','writer','student','office','finance','sales','hr','customer_support','legal','medical','freelancer','other'];
 const LEADERBOARD_HONORS=[
-  {rank:1,key:'king',tone:'gold',icon:'king'},
-  {rank:2,key:'intense',tone:'silver',icon:'lightning'},
-  {rank:3,key:'warrior',tone:'bronze',icon:'keyboard'},
-  {rank:4,key:'dedicated',tone:'amber',icon:'hourglass'},
-  {rank:5,key:'steady',tone:'green',icon:'sprout'},
-  {rank:6,key:'focused',tone:'blue',icon:'briefcase'}
+  {min:10000,key:'king',tone:'amber',icon:'king'},
+  {min:7500,key:'intense',tone:'bronze',icon:'lightning'},
+  {min:5000,key:'warrior',tone:'blue',icon:'keyboard'},
+  {min:2500,key:'dedicated',tone:'green',icon:'sprout'},
+  {min:1000,key:'steady',tone:'silver',icon:'coffee'},
+  {min:0,key:'focused',tone:'neutral',icon:'hourglass'}
 ];
-const LEADERBOARD_HONOR_FALLBACK={key:'light',tone:'neutral',icon:'coffee'};
+const LEADERBOARD_HONOR_FALLBACK=LEADERBOARD_HONORS[LEADERBOARD_HONORS.length-1];
 const LEADERBOARD_HONOR_ICONS={
   king:[['path',{d:'M5 7 3.5 4 7 5.5 12 2l5 3.5L20.5 4 19 7'}],['path',{d:'M7 9c-1.6 1.3-2.5 3.2-2.5 5.4C4.5 18.1 7.3 21 12 21s7.5-2.9 7.5-6.6c0-2.2-.9-4.1-2.5-5.4'}],['circle',{cx:9,cy:14,r:.8,fill:'currentColor',stroke:'none'}],['circle',{cx:15,cy:14,r:.8,fill:'currentColor',stroke:'none'}],['path',{d:'M9 17.3c1.8 1 4.2 1 6 0'}]],
   lightning:[['path',{d:'m13.2 2-8 11h6l-.4 9 8-12h-6Z'}]],
@@ -260,7 +260,11 @@ const LEADERBOARD_HONOR_ICONS={
   coffee:[['path',{d:'M5 8h12v6a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5Z'}],['path',{d:'M17 10h1.5a2.5 2.5 0 0 1 0 5H17M8 4c1 1 .1 2 0 3m4-3c1 1 .1 2 0 3'}]]
 };
 function leaderboardRoleLabel(role){return t('leaderboard.role.'+(role||'other'));}
-function leaderboardHonor(rank){return LEADERBOARD_HONORS.find(item=>item.rank===Number(rank))||LEADERBOARD_HONOR_FALLBACK;}
+function leaderboardHonor(total){
+  const activity=Number(total);
+  if(!Number.isFinite(activity)||activity<0)return LEADERBOARD_HONOR_FALLBACK;
+  return LEADERBOARD_HONORS.find(item=>activity>=item.min)||LEADERBOARD_HONOR_FALLBACK;
+}
 function leaderboardHonorIcon(name){
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
   for(const [tag,attributes] of LEADERBOARD_HONOR_ICONS[name]){const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value] of Object.entries(attributes))node.setAttribute(key,String(value));svg.append(node);}
@@ -344,7 +348,7 @@ function renderLeaderboard(){
     wrap.className='leaderboard-member';avatar.className='leaderboard-avatar';leaderboardAvatar(avatar,entry.avatar,entry.nickname);name.className='leaderboard-member-name';name.textContent=entry.nickname;
     if(selfRow){const you=document.createElement('span');you.className='leaderboard-you';you.textContent=t('leaderboard.you');name.append(' ',you);}
     role.className='leaderboard-role';role.textContent=leaderboardRoleLabel(entry.role);wrap.append(avatar,name,role);member.append(wrap);
-    const honor=leaderboardHonor(rankValue),honorCell=document.createElement('td'),honorBadge=document.createElement('span'),honorLabel=document.createElement('span'),honorTitle=t(`leaderboard.honor.${honor.key}`),honorTooltip=t('leaderboard.honor_tooltip',{title:honorTitle,rank:Number.isFinite(rankValue)?n(rankValue):'—'});
+    const totalValue=Number(entry.total),honor=leaderboardHonor(totalValue),honorCell=document.createElement('td'),honorBadge=document.createElement('span'),honorLabel=document.createElement('span'),honorTitle=t(`leaderboard.honor.${honor.key}`),honorTooltip=t('leaderboard.honor_tooltip',{title:honorTitle,total:Number.isFinite(totalValue)&&totalValue>=0?n(totalValue):'—',rank:Number.isFinite(rankValue)?n(rankValue):'—'});
     honorCell.className='leaderboard-honor-cell';honorBadge.className=`leaderboard-honor-badge leaderboard-honor-${honor.tone}`;honorBadge.dataset.tooltip=honorTooltip;honorBadge.setAttribute('role','img');honorBadge.setAttribute('aria-label',honorTooltip);honorLabel.className='leaderboard-honor-label';honorLabel.textContent=honorTitle;honorBadge.append(leaderboardHonorIcon(honor.icon),honorLabel);honorCell.append(honorBadge);
     if(joined&&!profile.demo&&activitySupported){row.classList.toggle('leaderboard-clickable',true);row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-label',`${t('leaderboard.activity_title')}: ${entry.nickname}`);row.addEventListener('click',()=>openLeaderboardActivity(entry));row.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openLeaderboardActivity(entry);}});}
     const keyboard=document.createElement('td'),mouse=document.createElement('td'),sum=document.createElement('td');keyboard.className='leaderboard-number';mouse.className='leaderboard-number';sum.className='leaderboard-number leaderboard-total-cell';keyboard.textContent=n(entry.keyboard);mouse.textContent=n(entry.mouse);sum.textContent=n(entry.total);row.append(rank,member,honorCell,keyboard,mouse,sum);return row;
