@@ -697,11 +697,11 @@ window.setInterfaceTimeZone=value=>{
     $('timezone-select').value=value;Dropdowns.sync('timezone-select');renderShareCard();return true;
   }catch{window.toast(t('settings.timezone_unavailable'));return false;}
 };
-let shareSettings=ClickPulseShare.normalizeSettings(),shareDay='',shareDatesSignature='',shareExportBusy=false;
+let shareSettings=ClickPulseShare.normalizeSettings(),shareDay='',sharePeriod='day',shareDatesSignature='',shareExportBusy=false;
 const shareControlIds={show_keyboard:'share-keyboard',show_mouse:'share-mouse',show_peak:'share-peak',show_qr:'share-qr',show_brand:'share-brand',privacy:'share-privacy'};
 function shareCopy(){
   const time=value=>I.date(value,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-  return {number:n,date:value=>I.date(value+'T12:00:00',{year:'numeric',month:'long',day:'numeric'}),keyboard:t('common.keyboard'),mouse:t('common.mouse'),peak:(start,end)=>t('share.peak_value',{start:time(start),end:time(end)}),streak:t('share.streak'),days:count=>t('share.days',{count}),scan:t('share.scan'),local_only:t('share.local_only'),total_label:t('share.total_label'),private_total:t('share.private_total'),private_hint:t('share.private_hint'),live_signature:t('share.live_signature'),daily_signature:t('share.daily_signature'),chart_title:t('share.chart_title'),yesterday:t('share.yesterday'),weekly:t('share.weekly'),aria:t('share.card_aria',{date:shareDay})};
+  return {number:n,date:value=>I.date(value+'T12:00:00',{year:'numeric',month:'long',day:'numeric'}),period_range:(start,end)=>I.date(start+'T12:00:00',{month:'short',day:'numeric'})+' – '+I.date(end+'T12:00:00',{month:'short',day:'numeric'}),period_signature:(days,avg)=>t('share.period_signature',{days,avg}),keyboard:t('common.keyboard'),mouse:t('common.mouse'),peak:(start,end)=>t('share.peak_value',{start:time(start),end:time(end)}),streak:t('share.streak'),days:count=>t('share.days',{count}),scan:t('share.scan'),local_only:t('share.local_only'),total_label:t('share.total_label'),private_total:t('share.private_total'),private_hint:t('share.private_hint'),live_signature:t('share.live_signature'),daily_signature:t('share.daily_signature'),chart_title:t('share.chart_title'),yesterday:t('share.yesterday'),weekly:t('share.weekly'),aria:t('share.card_aria',{date:shareDay})};
 }
 function updateShareDates(){
   if(!data)return;
@@ -711,6 +711,7 @@ function updateShareDates(){
   shareDatesSignature=signature;const select=$('share-date');select.replaceChildren(...days.map(day=>{const option=document.createElement('option');option.value=day;option.textContent=I.date(day+'T12:00:00',{year:'numeric',month:'short',day:'numeric'});return option;}));select.value=shareDay;Dropdowns.sync('share-date');
 }
 function syncShareControls(){
+  $('share-period').value=sharePeriod;Dropdowns.sync('share-period');
   $('share-theme').value=shareSettings.theme;Dropdowns.sync('share-theme');
   for(const [key,id] of Object.entries(shareControlIds))$(id).checked=shareSettings[key];
   for(const button of document.querySelectorAll('[data-share-ratio]'))button.classList.toggle('selected',button.dataset.shareRatio===shareSettings.ratio);
@@ -718,7 +719,7 @@ function syncShareControls(){
 }
 function renderShareCard(){
   if(!data)return;updateShareDates();syncShareControls();
-  const model=ClickPulseShare.build(data,shareDay),svg=ClickPulseShare.render(model,shareSettings,shareCopy());
+  const model=sharePeriod==='day'?ClickPulseShare.build(data,shareDay):ClickPulseShare.buildPeriod(data,sharePeriod,shareDay),svg=ClickPulseShare.render(model,shareSettings,shareCopy());
   $('share-preview-description').textContent=t(model.total?'share.preview_description':'share.no_data');
   $('share-preview').innerHTML=svg;$('share-preview').setAttribute('aria-label',t('share.card_aria',{date:shareDay}));
 }
@@ -732,9 +733,10 @@ window.receiveShareExport=result=>{
 };
 async function exportShare(action){
   if(shareExportBusy||!data)return;shareExportBusy=true;$('share-copy').disabled=true;$('share-save').disabled=true;
-  try{const model=ClickPulseShare.build(data,shareDay),svg=ClickPulseShare.render(model,shareSettings,shareCopy()),png_base64=await ClickPulseShare.toPng(svg,shareSettings.ratio);send(action,{png_base64,...(action==='save_share'?{filename:`ClickPulse-${shareDay}.png`}:{})});}
-  catch{window.receiveShareExport({status:'error'});}
+  try{const model=sharePeriod==='day'?ClickPulseShare.build(data,shareDay):ClickPulseShare.buildPeriod(data,sharePeriod,shareDay),svg=ClickPulseShare.render(model,shareSettings,shareCopy()),png_base64=await ClickPulseShare.toPng(svg,shareSettings.ratio);send(action,{png_base64,...(action==='save_share'?{filename:`ClickPulse-${shareDay}.png`}:{})});}
+  catch(error){console.error('Share card export failed:',error);window.receiveShareExport({status:'error'});}
 }
+$('share-period').addEventListener('change',event=>{sharePeriod=event.target.value;renderShareCard();});
 $('share-date').addEventListener('change',event=>{shareDay=event.target.value;renderShareCard();});
 $('share-theme').addEventListener('change',event=>{shareSettings.theme=event.target.value;saveShareSettings();});
 for(const button of document.querySelectorAll('[data-share-ratio]'))button.addEventListener('click',()=>{shareSettings.ratio=button.dataset.shareRatio;saveShareSettings();});

@@ -15,7 +15,7 @@ const snapshot={
     {start_ms:2,end_ms:3,counts:{keyboard:90,mouse:7}},
   ],
 };
-const copy={number:String,date:String,keyboard:'Keyboard',mouse:'Mouse',peak:(start,end)=>`Peak ${start}-${end}`,streak:'Streak',days:value=>`${value} days`,scan:'Scan',local_only:'Local',total_label:'inputs',private_total:'Private',private_hint:'Hidden',live_signature:'Live',daily_signature:'Daily',chart_title:'24h activity',yesterday:'vs yesterday',weekly:'Week average',aria:'Card'};
+const copy={number:String,date:String,period_range:(start,end)=>`${start}–${end}`,period_signature:(days,avg)=>`${days} days · avg ${avg}`,keyboard:'Keyboard',mouse:'Mouse',peak:(start,end)=>`Peak ${start}-${end}`,streak:'Streak',days:value=>`${value} days`,scan:'Scan',local_only:'Local',total_label:'inputs',private_total:'Private',private_hint:'Hidden',live_signature:'Live',daily_signature:'Daily',chart_title:'24h activity',yesterday:'vs yesterday',weekly:'Week average',aria:'Card'};
 
 test('build uses measured hourly activity only for today',()=>{
   const today=Share.build(snapshot,'2026-03-15');
@@ -33,6 +33,32 @@ test('build uses measured hourly activity only for today',()=>{
   assert.equal(history.signal.length,0);
   assert.equal(history.previousTotal,50);
   assert.equal(history.weeklyAverage,75);
+});
+
+test('buildPeriod aggregates real weekly and monthly rows without hourly data',()=>{
+  const week=Share.buildPeriod(snapshot,'week','2026-03-15');
+  assert.deepEqual(week.period,{mode:'week',start:'2026-03-09',end:'2026-03-15'});
+  assert.deepEqual(week.counts,{keyboard:1320,mouse:370});
+  assert.equal(week.total,1690);
+  assert.equal(week.dayCount,3);
+  assert.ok(Math.abs(week.avgDaily-1690/3)<1e-9);
+  assert.equal(week.live,false);
+  assert.deepEqual(week.signal,[]);
+
+  const month=Share.buildPeriod(snapshot,'month','2026-03-15');
+  assert.deepEqual(month.period,{mode:'month',start:'2026-03-01',end:'2026-03-31'});
+  assert.equal(month.total,1690);
+  const svg=Share.render(month,{ratio:'portrait'},copy);
+  assert.match(svg,/2026-03-01–2026-03-31/);
+  assert.match(svg,/3 days · avg 563/);
+  assert.doesNotMatch(svg,/00:00/);
+});
+
+test('buildPeriod includes today when history has not persisted it yet',()=>{
+  const withoutToday={...snapshot,history_days:snapshot.history_days.filter(row=>row.day!=='2026-03-15')};
+  const week=Share.buildPeriod(withoutToday,'week','2026-03-15');
+  assert.equal(week.total,1690);
+  assert.equal(week.dayCount,3);
 });
 
 test('settings reject unknown theme and ratio values',()=>{

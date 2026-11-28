@@ -26,6 +26,35 @@ const ClickPulseShare=(()=>{
     while(active.has(new Date(cursor).toISOString().slice(0,10))){days++;cursor-=86400000;}
     return days;
   }
+  function buildPeriod(snapshot,mode,anchorDay){
+    const today=String(snapshot?.now||'').slice(0,10),history=snapshot?.history_days||[];
+    let startDay,endDay;
+    if(mode==='week'){
+      const anchor=new Date(anchorDay+'T00:00:00Z');
+      const dayOfWeek=anchor.getUTCDay();
+      const monday=new Date(anchor.getTime()-(dayOfWeek===0?6:dayOfWeek-1)*86400000);
+      startDay=monday.toISOString().slice(0,10);
+      endDay=new Date(monday.getTime()+6*86400000).toISOString().slice(0,10);
+    }else if(mode==='month'){
+      const anchor=new Date(anchorDay+'T00:00:00Z');
+      const year=anchor.getUTCFullYear(),month=anchor.getUTCMonth();
+      startDay=new Date(Date.UTC(year,month,1)).toISOString().slice(0,10);
+      endDay=new Date(Date.UTC(year,month+1,0)).toISOString().slice(0,10);
+    }else{
+      return build(snapshot,anchorDay);
+    }
+    const rows=history.some(item=>item.day===today)?history:[...history,{day:today,counts:snapshot?.today||{keyboard:0,mouse:0}}];
+    const periodRows=rows.filter(item=>item.day>=startDay&&item.day<=endDay);
+    const totalCounts={keyboard:0,mouse:0};
+    for(const row of periodRows){
+      totalCounts.keyboard+=(Number(row.counts?.keyboard)||0);
+      totalCounts.mouse+=(Number(row.counts?.mouse)||0);
+    }
+    const total=totalCounts.keyboard+totalCounts.mouse;
+    const dayCount=periodRows.length;
+    const avgDaily=dayCount>0?total/dayCount:0;
+    return {day:anchorDay,period:{mode,start:startDay,end:endDay},today,counts:totalCounts,total,signal:[],peak:null,streak:streak(history,anchorDay),live:false,previousTotal:null,weeklyAverage:null,dayCount,avgDaily};
+  }
   function build(snapshot,selectedDay){
     const today=String(snapshot?.now||'').slice(0,10),history=snapshot?.history_days||[];
     const row=history.find(item=>item.day===selectedDay);
@@ -62,7 +91,9 @@ const ClickPulseShare=(()=>{
     const cardGap=18,cardW=(width-pad*2-cardGap)/2,cardH=story?190:140;
     const statMarkup=visible.map((item,index)=>{const x=pad+index*(cardW+cardGap),y=statsY;return `<g><rect x="${x}" y="${y}" width="${cardW}" height="${cardH}" rx="24" fill="${theme.paper}"/><circle cx="${x+42}" cy="${y+42}" r="15" fill="${item.color}" opacity=".18"/><text x="${x+72}" y="${y+48}" class="label">${esc(item.label)}</text><text x="${x+28}" y="${y+96}" class="stat">${esc(item.value)}</text><rect x="${x+28}" y="${y+cardH-24}" width="${cardW-56}" height="9" rx="5" fill="${theme.secondary}" opacity=".3"/><rect x="${x+28}" y="${y+cardH-24}" width="${(cardW-56)*item.ratio}" height="9" rx="5" fill="${item.color}"/></g>`}).join('');
     const chartTop=chartY+45,chartBottom=chartY+chartH-28;
-    const chart=model.live&&model.signal.length?(()=>{const max=Math.max(1,...model.signal),pts=model.signal.map((v,i)=>[pad+i*chartW/Math.max(1,model.signal.length-1),chartBottom-v/max*(chartBottom-chartTop)]);const line=smooth(pts),labels=settings.privacy?'':[0,4,8,12,16,20,24].map((h,i)=>`<text x="${pad+i*chartW/6}" y="${chartBottom+30}" text-anchor="middle" class="tiny">${String(h).padStart(2,'0')}:00</text>`).join('');return `<path d="${line} L${width-pad} ${chartBottom} L${pad} ${chartBottom} Z" fill="${theme.secondary}" opacity="${settings.privacy?'.18':'.38'}"/><path d="${line}" fill="none" stroke="${theme.accent}" stroke-width="7" stroke-linecap="round" opacity="${settings.privacy?'.55':'.9'}"/>${labels}`})():`<text x="${width/2}" y="${chartY+100}" text-anchor="middle" class="caption">${esc(copy.daily_signature)}</text>`;
+    const signature=model.period?copy.period_signature(copy.number(model.dayCount),copy.number(Math.round(model.avgDaily))):copy.daily_signature;
+    const dateLabel=model.period?copy.period_range(model.period.start,model.period.end):copy.date(model.day);
+    const chart=model.live&&model.signal.length?(()=>{const max=Math.max(1,...model.signal),pts=model.signal.map((v,i)=>[pad+i*chartW/Math.max(1,model.signal.length-1),chartBottom-v/max*(chartBottom-chartTop)]);const line=smooth(pts),labels=settings.privacy?'':[0,4,8,12,16,20,24].map((h,i)=>`<text x="${pad+i*chartW/6}" y="${chartBottom+30}" text-anchor="middle" class="tiny">${String(h).padStart(2,'0')}:00</text>`).join('');return `<path d="${line} L${width-pad} ${chartBottom} L${pad} ${chartBottom} Z" fill="${theme.secondary}" opacity="${settings.privacy?'.18':'.38'}"/><path d="${line}" fill="none" stroke="${theme.accent}" stroke-width="7" stroke-linecap="round" opacity="${settings.privacy?'.55':'.9'}"/>${labels}`})():`<text x="${width/2}" y="${chartY+100}" text-anchor="middle" class="caption">${esc(signature)}</text>`;
     const metrics=[];if(model.streak)metrics.push([copy.streak,copy.days(model.streak)]);if(model.previousTotal!==null&&!settings.privacy)metrics.push([copy.yesterday,`${model.total>=model.previousTotal?'+':''}${formatNumber(model.total-model.previousTotal)}`]);if(model.weeklyAverage!==null&&!settings.privacy)metrics.push([copy.weekly,formatNumber(Math.round(model.weeklyAverage))]);
     const metricW=(width-pad*2)/Math.max(1,metrics.length),metricMarkup=metrics.map(([label,value],i)=>`<g transform="translate(${pad+i*metricW} ${metricsY})"><text class="label">${esc(label)}</text><text y="54" class="stat">${esc(value)}</text></g>`).join('');
     const qrSize=story?150:128,qrX=width-pad-qrSize,qrY=footerY+(height-footerY-qrSize)/2;
@@ -71,7 +102,7 @@ const ClickPulseShare=(()=>{
     const headerBrand=settings.show_brand?`<g><circle cx="${pad+24}" cy="${headerY-24}" r="24" fill="${theme.accent}"/><path d="M${pad+12} ${headerY-23}h8l4-14 5 25 5-14h8" fill="none" stroke="white" stroke-width="3" stroke-linecap="round"/><text x="${pad+62}" y="${headerY}" class="brand">ClickPulse Social</text></g>`:'';
     const descriptor=model.peak&&settings.show_peak&&!settings.privacy?esc(copy.peak(model.peak.start_ms,model.peak.end_ms)):'';
     const heroSize=square?100:story?112:120;
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(copy.aria)}"><defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="${theme.paper}"/><stop offset="1" stop-color="${theme.background}"/></linearGradient></defs><rect width="${width}" height="${height}" rx="48" fill="url(#bg)"/><style>text{font-family:Inter,'Noto Sans SC','Segoe UI',sans-serif;fill:${theme.ink}}.brand{font-size:30px;font-weight:700}.date{font-size:24px;font-weight:600;fill:${theme.muted}}.hero{font-size:${heroSize}px;font-weight:750;letter-spacing:-4px;font-variant-numeric:tabular-nums}.total-label{font-size:24px;font-weight:560;fill:${theme.muted}}.label{font-size:20px;font-weight:600;fill:${theme.muted}}.stat{font-size:36px;font-weight:700;font-variant-numeric:tabular-nums}.tiny{font-size:17px;fill:${theme.muted}}.caption{font-size:22px;fill:${theme.muted}}</style>${headerBrand}<text x="${width-pad}" y="${headerY}" text-anchor="end" class="date">${esc(copy.date(model.day))}</text><text x="${pad}" y="${heroY}" class="hero">${totalText}</text><text x="${pad}" y="${heroY+42}" class="total-label">${totalLabel}</text>${descriptor?`<text x="${width-pad}" y="${heroY+38}" text-anchor="end" class="caption">${descriptor}</text>`:''}${statMarkup}<text x="${pad}" y="${chartY}" class="brand">${esc(copy.chart_title)}</text>${chart}${metricMarkup}<path d="M0 ${footerY+25} Q${width*.24} ${footerY-22} ${width*.48} ${footerY+24} T${width} ${footerY+15} V${height} H0Z" fill="${theme.secondary}" opacity=".22"/>${brand}${qr}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(copy.aria)}"><defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="${theme.paper}"/><stop offset="1" stop-color="${theme.background}"/></linearGradient></defs><rect width="${width}" height="${height}" rx="48" fill="url(#bg)"/><style>text{font-family:Inter,'Noto Sans SC','Segoe UI',sans-serif;fill:${theme.ink}}.brand{font-size:30px;font-weight:700}.date{font-size:24px;font-weight:600;fill:${theme.muted}}.hero{font-size:${heroSize}px;font-weight:750;letter-spacing:-4px;font-variant-numeric:tabular-nums}.total-label{font-size:24px;font-weight:560;fill:${theme.muted}}.label{font-size:20px;font-weight:600;fill:${theme.muted}}.stat{font-size:36px;font-weight:700;font-variant-numeric:tabular-nums}.tiny{font-size:17px;fill:${theme.muted}}.caption{font-size:22px;fill:${theme.muted}}</style>${headerBrand}<text x="${width-pad}" y="${headerY}" text-anchor="end" class="date">${esc(dateLabel)}</text><text x="${pad}" y="${heroY}" class="hero">${totalText}</text><text x="${pad}" y="${heroY+42}" class="total-label">${totalLabel}</text>${descriptor?`<text x="${width-pad}" y="${heroY+38}" text-anchor="end" class="caption">${descriptor}</text>`:''}${statMarkup}<text x="${pad}" y="${chartY}" class="brand">${esc(copy.chart_title)}</text>${chart}${metricMarkup}<path d="M0 ${footerY+25} Q${width*.24} ${footerY-22} ${width*.48} ${footerY+24} T${width} ${footerY+15} V${height} H0Z" fill="${theme.secondary}" opacity=".22"/>${brand}${qr}</svg>`;
   }
   function svgBase64(svg){
     const bytes=new TextEncoder().encode(svg);let binary='';
@@ -82,11 +113,35 @@ const ClickPulseShare=(()=>{
     const size=SIZES[ratio]||SIZES.portrait;
     return new Promise((resolve,reject)=>{
       const image=new Image();
-      image.onload=()=>{try{const canvas=document.createElement('canvas');canvas.width=size.width;canvas.height=size.height;const context=canvas.getContext('2d');context.drawImage(image,0,0,size.width,size.height);resolve(canvas.toDataURL('image/png').split(',')[1]);}catch(error){reject(error);}};
-      image.onerror=()=>reject(new Error('Could not render share card'));
-      image.src='data:image/svg+xml;base64,'+svgBase64(svg);
+      image.onload=()=>{
+        try{
+          const canvas=document.createElement('canvas');
+          canvas.width=size.width;
+          canvas.height=size.height;
+          const context=canvas.getContext('2d');
+          if(!context){reject(new Error('Could not create canvas context'));return;}
+          context.drawImage(image,0,0,size.width,size.height);
+          const dataURL=canvas.toDataURL('image/png');
+          if(!dataURL||!dataURL.startsWith('data:image/png')){reject(new Error('Invalid PNG data URL'));return;}
+          resolve(dataURL.split(',')[1]);
+        }catch(error){
+          console.error('Canvas rendering failed:',error);
+          reject(new Error(`Canvas error: ${error.message}`));
+        }
+      };
+      image.onerror=(event)=>{
+        console.error('Image load failed:',event);
+        reject(new Error('SVG image failed to load'));
+      };
+      try{
+        const base64=svgBase64(svg);
+        image.src='data:image/svg+xml;base64,'+base64;
+      }catch(error){
+        console.error('SVG encoding failed:',error);
+        reject(new Error(`SVG encoding error: ${error.message}`));
+      }
     });
   }
-  return {SIZES,THEMES,DEFAULTS,normalizeSettings,build,render,toPng};
+  return {SIZES,THEMES,DEFAULTS,normalizeSettings,build,buildPeriod,render,toPng};
 })();
 if(typeof module!=='undefined')module.exports=ClickPulseShare;

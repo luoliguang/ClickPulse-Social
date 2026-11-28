@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cell::RefCell};
+use std::{borrow::Cow, cell::RefCell, thread, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -68,20 +68,37 @@ pub(super) fn save_png(encoded: &str, filename: &str) -> Result<bool> {
 pub(super) fn copy_png(encoded: &str) -> Result<()> {
     let (_, image) = decode_png(encoded)?;
     let (width, height) = image.dimensions();
+    let pixels = image.into_raw();
     CLIPBOARD.with(|stored| {
-        let mut stored = stored.borrow_mut();
-        if stored.is_none() {
-            *stored = Some(arboard::Clipboard::new().context("Could not open the clipboard")?);
+        let mut last_error = None;
+        for attempt in 0..3 {
+            let result = {
+                let mut stored = stored.borrow_mut();
+                if stored.is_none() {
+                    *stored =
+                        Some(arboard::Clipboard::new().context("Could not open the clipboard")?);
+                }
+                stored
+                    .as_mut()
+                    .expect("clipboard initialized above")
+                    .set_image(arboard::ImageData {
+                        width: width as usize,
+                        height: height as usize,
+                        bytes: Cow::Borrowed(&pixels),
+                    })
+            };
+            match result {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    last_error = Some(error);
+                    *stored.borrow_mut() = None;
+                    if attempt < 2 {
+                        thread::sleep(Duration::from_millis(40));
+                    }
+                }
+            }
         }
-        stored
-            .as_mut()
-            .expect("clipboard initialized above")
-            .set_image(arboard::ImageData {
-                width: width as usize,
-                height: height as usize,
-                bytes: Cow::Owned(image.into_raw()),
-            })
-            .context("Could not copy share card")
+        Err(last_error.expect("clipboard attempt failed")).context("Could not copy share card")
     })
 }
 

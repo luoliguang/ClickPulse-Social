@@ -99,6 +99,11 @@ test('daily card page renders local data and restores versioned preferences',()=
   assert.match(a.get('share-preview').innerHTML,/width="1080" height="1080"/);
   assert.match(a.get('share-preview').innerHTML,/120/);
   assert.equal(a.get('share-date').children.length,1);
+  assert.equal(a.get('share-period').value,'day');
+  a.get('share-period').value='week';
+  a.get('share-period').fire('change');
+  assert.match(a.get('share-preview').innerHTML,/avg 120/);
+  assert.doesNotMatch(a.get('share-preview').innerHTML,/00:00/);
 });
 
 test('Mini ignores stale timezone results and needs no full snapshot to show errors',()=>{
