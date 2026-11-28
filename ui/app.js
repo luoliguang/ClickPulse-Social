@@ -701,7 +701,7 @@ let shareSettings=ClickPulseShare.normalizeSettings(),shareDay='',shareDatesSign
 const shareControlIds={show_keyboard:'share-keyboard',show_mouse:'share-mouse',show_peak:'share-peak',show_qr:'share-qr',show_brand:'share-brand',privacy:'share-privacy'};
 function shareCopy(){
   const time=value=>I.date(value,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-  return {number:n,date:value=>I.date(value+'T12:00:00',{year:'numeric',month:'long',day:'numeric'}),keyboard:t('common.keyboard'),mouse:t('common.mouse'),peak:(start,end)=>t('share.peak_value',{start:time(start),end:time(end)}),streak:t('share.streak'),days:count=>t('share.days',{count}),scan:t('share.scan'),local_only:t('share.local_only'),total_label:t('share.total_label'),private_total:t('share.private_total'),private_hint:t('share.private_hint'),live_signature:t('share.live_signature'),daily_signature:t('share.daily_signature'),aria:t('share.card_aria',{date:shareDay})};
+  return {number:n,date:value=>I.date(value+'T12:00:00',{year:'numeric',month:'long',day:'numeric'}),keyboard:t('common.keyboard'),mouse:t('common.mouse'),peak:(start,end)=>t('share.peak_value',{start:time(start),end:time(end)}),streak:t('share.streak'),days:count=>t('share.days',{count}),scan:t('share.scan'),local_only:t('share.local_only'),total_label:t('share.total_label'),private_total:t('share.private_total'),private_hint:t('share.private_hint'),live_signature:t('share.live_signature'),daily_signature:t('share.daily_signature'),chart_title:t('share.chart_title'),yesterday:t('share.yesterday'),weekly:t('share.weekly'),aria:t('share.card_aria',{date:shareDay})};
 }
 function updateShareDates(){
   if(!data)return;

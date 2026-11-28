@@ -15,7 +15,7 @@ const snapshot={
     {start_ms:2,end_ms:3,counts:{keyboard:90,mouse:7}},
   ],
 };
-const copy={number:String,date:String,keyboard:'Keyboard',mouse:'Mouse',peak:(start,end)=>`Peak ${start}-${end}`,streak:'Streak',days:value=>`${value} days`,scan:'Scan',local_only:'Local',total_label:'inputs',private_total:'Private',private_hint:'Hidden',live_signature:'Live',daily_signature:'Daily',aria:'Card'};
+const copy={number:String,date:String,keyboard:'Keyboard',mouse:'Mouse',peak:(start,end)=>`Peak ${start}-${end}`,streak:'Streak',days:value=>`${value} days`,scan:'Scan',local_only:'Local',total_label:'inputs',private_total:'Private',private_hint:'Hidden',live_signature:'Live',daily_signature:'Daily',chart_title:'24h activity',yesterday:'vs yesterday',weekly:'Week average',aria:'Card'};
 
 test('build uses measured hourly activity only for today',()=>{
   const today=Share.build(snapshot,'2026-03-15');
@@ -23,13 +23,16 @@ test('build uses measured hourly activity only for today',()=>{
   assert.equal(today.live,true);
   assert.equal(today.peak.start_ms,2);
   assert.equal(today.streak,3);
+  assert.equal(today.previousTotal,100);
+  assert.ok(Math.abs(today.weeklyAverage-1690/3)<1e-9);
 
   const history=Share.build(snapshot,'2026-03-14');
   assert.deepEqual(history.counts,{keyboard:80,mouse:20});
   assert.equal(history.live,false);
   assert.equal(history.peak,null);
-  assert.equal(history.signal.length,24);
-  assert.deepEqual(history.signal,Share.build(snapshot,'2026-03-14').signal);
+  assert.equal(history.signal.length,0);
+  assert.equal(history.previousTotal,50);
+  assert.equal(history.weeklyAverage,75);
 });
 
 test('settings reject unknown theme and ratio values',()=>{
@@ -48,13 +51,25 @@ test('one SVG renderer supports ratios, privacy, branding, and QR options',()=>{
   assert.match(full,/ClickPulse/);
   assert.match(full,/1540/);
   assert.match(full,/M0 0h7v1h-7z/);
+  assert.match(full,/00:00/);
+  assert.match(full,/24h activity/);
 
   const privateCard=Share.render(model,{ratio:'square',privacy:true,show_qr:false,show_brand:false},copy);
   assert.match(privateCard,/width="1080" height="1080"/);
   assert.match(privateCard,/Private/);
   assert.doesNotMatch(privateCard,/1540/);
+  assert.doesNotMatch(privateCard,/>\+1440</);
+  assert.doesNotMatch(privateCard,/>563</);
+  assert.doesNotMatch(privateCard,/>vs yesterday<|>Week average</);
   assert.doesNotMatch(privateCard,/M0 0h7v1h-7z/);
   assert.doesNotMatch(privateCard,/>ClickPulse</);
+  assert.doesNotMatch(privateCard,/00:00/);
+});
+
+test('historical card does not fabricate an hourly chart',()=>{
+  const svg=Share.render(Share.build(snapshot,'2026-03-14'),{ratio:'portrait'},copy);
+  assert.doesNotMatch(svg,/00:00/);
+  assert.match(svg,/Daily/);
 });
 
 test('copy is escaped before it enters SVG',()=>{

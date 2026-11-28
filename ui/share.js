@@ -26,24 +26,18 @@ const ClickPulseShare=(()=>{
     while(active.has(new Date(cursor).toISOString().slice(0,10))){days++;cursor-=86400000;}
     return days;
   }
-  function seededSignal(seed,total){
-    let state=2166136261;
-    for(const char of seed+':'+total){state^=char.charCodeAt(0);state=Math.imul(state,16777619);}
-    return Array.from({length:24},(_,index)=>{
-      state^=state<<13;state^=state>>>17;state^=state<<5;
-      const noise=(state>>>0)/4294967295;
-      return .12+noise*.58+Math.sin((index/23)*Math.PI)*.3;
-    });
-  }
   function build(snapshot,selectedDay){
     const today=String(snapshot?.now||'').slice(0,10),history=snapshot?.history_days||[];
     const row=history.find(item=>item.day===selectedDay);
     const counts=selectedDay===today?snapshot?.today:(row?.counts||{keyboard:0,mouse:0});
     const live=selectedDay===today&&Array.isArray(snapshot?.hourly)&&snapshot.hourly.length;
     const hourly=live?snapshot.hourly.map(item=>({value:count(item.counts),start_ms:item.start_ms,end_ms:item.end_ms})):[];
-    const signal=live?hourly.map(item=>item.value):seededSignal(selectedDay,count(counts));
+    const signal=live?hourly.map(item=>item.value):[];
     const peak=hourly.length?hourly.reduce((best,item)=>item.value>best.value?item:best,hourly[0]):null;
-    return {day:selectedDay,today,counts:{keyboard:Number(counts?.keyboard)||0,mouse:Number(counts?.mouse)||0},total:count(counts),signal,peak,streak:streak(history,selectedDay),live:!!live};
+    const previous=history.find(item=>item.day===new Date(dayStamp(selectedDay)-86400000).toISOString().slice(0,10));
+    const week=history.filter(item=>item.day<=selectedDay&&item.day>=new Date(dayStamp(selectedDay)-6*86400000).toISOString().slice(0,10));
+    const previousTotal=previous?count(previous.counts):null;
+    return {day:selectedDay,today,counts:{keyboard:Number(counts?.keyboard)||0,mouse:Number(counts?.mouse)||0},total:count(counts),signal,peak,streak:streak(history,selectedDay),live:!!live,previousTotal,weeklyAverage:week.length?week.reduce((sum,item)=>sum+count(item.counts),0)/week.length:null};
   }
   const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[char]));
   function smooth(points){
@@ -55,31 +49,29 @@ const ClickPulseShare=(()=>{
     }
     return path;
   }
-  function fingerprint(signal,x,y,width,height){
-    const values=signal.length?signal:[0],max=Math.max(1,...values),step=values.length>1?width/(values.length-1):width;
-    const top=values.map((value,index)=>[x+index*step,y-height*(.12+.78*value/max)/2]);
-    const bottom=values.map((value,index)=>[x+index*step,y+height*(.12+.78*value/max)/2]).reverse(),bottomPath=smooth(bottom),curve=bottomPath.indexOf(' C');
-    return `${smooth(top)} ${bottom.length?'L'+bottom[0][0].toFixed(1)+' '+bottom[0][1].toFixed(1)+(curve>=0?bottomPath.slice(curve):''):''} Z`;
-  }
   function render(model,rawSettings,copy){
-    const settings=normalizeSettings(rawSettings),size=SIZES[settings.ratio],theme=THEMES[settings.theme];
-    const width=size.width,height=size.height,pad=settings.ratio==='story'?88:72;
-    const visualTop=settings.ratio==='story'?420:310,visualHeight=settings.ratio==='square'?280:settings.ratio==='story'?520:390;
-    const statsY=settings.ratio==='story'?1350:settings.ratio==='square'?790:1015;
-    const formatNumber=copy.number||String,privateText=esc(copy.private_total||'Private activity');
-    const totalText=settings.privacy?privateText:esc(formatNumber(model.total));
+    const settings=normalizeSettings(rawSettings),size=SIZES[settings.ratio],theme=THEMES[settings.theme],width=size.width,height=size.height;
+    const story=settings.ratio==='story',square=settings.ratio==='square',pad=story?78:72;
+    const footerY=height-(story?250:square?140:210),headerY=pad+44;
+    const heroY=story?350:square?245:270,statsY=story?610:square?440:510,chartY=story?900:square?625:745,metricsY=story?1450:square?840:1055;
+    const chartH=story?330:square?180:220,chartW=width-pad*2;
+    const formatNumber=copy.number||String, totalText=settings.privacy?esc(copy.private_total||'Private activity'):esc(formatNumber(model.total));
     const totalLabel=settings.privacy?esc(copy.private_hint):esc(copy.total_label);
-    const peakText=model.peak&&settings.show_peak&&!settings.privacy?esc(copy.peak(model.peak.start_ms,model.peak.end_ms)):'';
-    const stats=[];
-    if(settings.show_keyboard)stats.push([copy.keyboard,settings.privacy?'—':formatNumber(model.counts.keyboard)]);
-    if(settings.show_mouse)stats.push([copy.mouse,settings.privacy?'—':formatNumber(model.counts.mouse)]);
-    if(model.streak)stats.push([copy.streak,copy.days(model.streak)]);
-    const colWidth=(width-pad*2)/(Math.min(3,Math.max(1,stats.length))),statMarkup=stats.slice(0,3).map((item,index)=>`<g transform="translate(${pad+index*colWidth} ${statsY})"><text class="label">${esc(item[0])}</text><text y="48" class="stat">${esc(item[1])}</text></g>`).join('');
-    const qrSize=settings.ratio==='story'?174:150,qrX=width-pad-qrSize,qrY=height-pad-qrSize;
-    const qr=settings.show_qr?`<g transform="translate(${qrX} ${qrY})"><rect width="${qrSize}" height="${qrSize}" rx="18" fill="${theme.paper}"/><g transform="translate(${qrSize*.12} ${qrSize*.12}) scale(${qrSize*.76/29})"><path d="${QR_PATH}" fill="${theme.ink}"/></g></g><text x="${qrX-18}" y="${qrY+qrSize-8}" text-anchor="end" class="tiny">${esc(copy.scan)}</text>`:'';
-    const brand=settings.show_brand?`<g transform="translate(${pad} ${pad})"><circle cx="18" cy="18" r="18" fill="${theme.accent}"/><path d="M8 20h6l3-10 4 17 3-9h5" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><text x="54" y="26" class="brand">ClickPulse Social</text></g>`:'';
-    const descriptor=peakText||esc(model.live?copy.live_signature:copy.daily_signature);
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(copy.aria)}"><rect width="${width}" height="${height}" fill="${theme.background}"/><style>text{font-family:Inter,'Noto Sans SC','Segoe UI',sans-serif;fill:${theme.ink}}.brand{font-size:30px;font-weight:700;letter-spacing:-.5px}.date{font-size:24px;font-weight:600;fill:${theme.muted}}.total{font-size:86px;font-weight:720;letter-spacing:-4px;font-variant-numeric:tabular-nums}.total-label{font-size:24px;font-weight:560;fill:${theme.muted}}.caption{font-size:22px;font-weight:560;fill:${theme.muted}}.label{font-size:19px;font-weight:560;fill:${theme.muted}}.stat{font-size:34px;font-weight:680;font-variant-numeric:tabular-nums}.tiny{font-size:17px;font-weight:560;fill:${theme.muted}}</style>${brand}<text x="${width-pad}" y="${pad+27}" text-anchor="end" class="date">${esc(copy.date(model.day))}</text><g><path d="${fingerprint(model.signal,pad,visualTop+visualHeight/2,width-pad*2,visualHeight)}" fill="${theme.accent}" opacity=".13"/><path d="${smooth(model.signal.map((value,index)=>[pad+index*(width-pad*2)/Math.max(1,model.signal.length-1),visualTop+visualHeight/2-(value/Math.max(1,...model.signal))*visualHeight*.3]))}" fill="none" stroke="${theme.accent}" stroke-width="8" stroke-linecap="round" opacity=".9"/><line x1="${pad}" y1="${visualTop+visualHeight/2}" x2="${width-pad}" y2="${visualTop+visualHeight/2}" stroke="${theme.secondary}" stroke-width="2" opacity=".7"/></g><text x="${pad}" y="${visualTop+visualHeight+112}" class="total">${totalText}</text><text x="${pad}" y="${visualTop+visualHeight+154}" class="total-label">${totalLabel}</text><text x="${width-pad}" y="${visualTop+visualHeight+148}" text-anchor="end" class="caption">${descriptor}</text>${statMarkup}${qr}<text x="${pad}" y="${height-pad+5}" class="tiny">${esc(copy.local_only)}</text></svg>`;
+    const keyboard=model.counts.keyboard,mouse=model.counts.mouse,total=Math.max(1,model.total);
+    const visible=[];if(settings.show_keyboard)visible.push({label:copy.keyboard,value:settings.privacy?'—':formatNumber(keyboard),ratio:keyboard/total,color:theme.accent});if(settings.show_mouse)visible.push({label:copy.mouse,value:settings.privacy?'—':formatNumber(mouse),ratio:mouse/total,color:theme.secondary});
+    const cardGap=18,cardW=(width-pad*2-cardGap)/2,cardH=story?190:140;
+    const statMarkup=visible.map((item,index)=>{const x=pad+index*(cardW+cardGap),y=statsY;return `<g><rect x="${x}" y="${y}" width="${cardW}" height="${cardH}" rx="24" fill="${theme.paper}"/><circle cx="${x+42}" cy="${y+42}" r="15" fill="${item.color}" opacity=".18"/><text x="${x+72}" y="${y+48}" class="label">${esc(item.label)}</text><text x="${x+28}" y="${y+96}" class="stat">${esc(item.value)}</text><rect x="${x+28}" y="${y+cardH-24}" width="${cardW-56}" height="9" rx="5" fill="${theme.secondary}" opacity=".3"/><rect x="${x+28}" y="${y+cardH-24}" width="${(cardW-56)*item.ratio}" height="9" rx="5" fill="${item.color}"/></g>`}).join('');
+    const chartTop=chartY+45,chartBottom=chartY+chartH-28;
+    const chart=model.live&&model.signal.length?(()=>{const max=Math.max(1,...model.signal),pts=model.signal.map((v,i)=>[pad+i*chartW/Math.max(1,model.signal.length-1),chartBottom-v/max*(chartBottom-chartTop)]);const line=smooth(pts),labels=settings.privacy?'':[0,4,8,12,16,20,24].map((h,i)=>`<text x="${pad+i*chartW/6}" y="${chartBottom+30}" text-anchor="middle" class="tiny">${String(h).padStart(2,'0')}:00</text>`).join('');return `<path d="${line} L${width-pad} ${chartBottom} L${pad} ${chartBottom} Z" fill="${theme.secondary}" opacity="${settings.privacy?'.18':'.38'}"/><path d="${line}" fill="none" stroke="${theme.accent}" stroke-width="7" stroke-linecap="round" opacity="${settings.privacy?'.55':'.9'}"/>${labels}`})():`<text x="${width/2}" y="${chartY+100}" text-anchor="middle" class="caption">${esc(copy.daily_signature)}</text>`;
+    const metrics=[];if(model.streak)metrics.push([copy.streak,copy.days(model.streak)]);if(model.previousTotal!==null&&!settings.privacy)metrics.push([copy.yesterday,`${model.total>=model.previousTotal?'+':''}${formatNumber(model.total-model.previousTotal)}`]);if(model.weeklyAverage!==null&&!settings.privacy)metrics.push([copy.weekly,formatNumber(Math.round(model.weeklyAverage))]);
+    const metricW=(width-pad*2)/Math.max(1,metrics.length),metricMarkup=metrics.map(([label,value],i)=>`<g transform="translate(${pad+i*metricW} ${metricsY})"><text class="label">${esc(label)}</text><text y="54" class="stat">${esc(value)}</text></g>`).join('');
+    const qrSize=story?150:128,qrX=width-pad-qrSize,qrY=footerY+(height-footerY-qrSize)/2;
+    const qr=settings.show_qr?`<g transform="translate(${qrX} ${qrY})"><rect x="-8" y="-8" width="${qrSize+16}" height="${qrSize+16}" rx="12" fill="white"/><g transform="scale(${qrSize/29})"><path d="${QR_PATH}" fill="${theme.ink}"/></g></g>`:'';
+    const brand=settings.show_brand?`<g transform="translate(${pad} ${footerY+45})"><circle cx="24" cy="24" r="24" fill="${theme.accent}"/><path d="M12 25h8l4-14 5 25 5-14h8" fill="none" stroke="white" stroke-width="3" stroke-linecap="round"/><text x="62" y="22" class="brand">ClickPulse Social</text><text x="62" y="52" class="tiny">${esc(copy.local_only)}</text></g>`:'';
+    const headerBrand=settings.show_brand?`<g><circle cx="${pad+24}" cy="${headerY-24}" r="24" fill="${theme.accent}"/><path d="M${pad+12} ${headerY-23}h8l4-14 5 25 5-14h8" fill="none" stroke="white" stroke-width="3" stroke-linecap="round"/><text x="${pad+62}" y="${headerY}" class="brand">ClickPulse Social</text></g>`:'';
+    const descriptor=model.peak&&settings.show_peak&&!settings.privacy?esc(copy.peak(model.peak.start_ms,model.peak.end_ms)):'';
+    const heroSize=square?100:story?112:120;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(copy.aria)}"><defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="${theme.paper}"/><stop offset="1" stop-color="${theme.background}"/></linearGradient></defs><rect width="${width}" height="${height}" rx="48" fill="url(#bg)"/><style>text{font-family:Inter,'Noto Sans SC','Segoe UI',sans-serif;fill:${theme.ink}}.brand{font-size:30px;font-weight:700}.date{font-size:24px;font-weight:600;fill:${theme.muted}}.hero{font-size:${heroSize}px;font-weight:750;letter-spacing:-4px;font-variant-numeric:tabular-nums}.total-label{font-size:24px;font-weight:560;fill:${theme.muted}}.label{font-size:20px;font-weight:600;fill:${theme.muted}}.stat{font-size:36px;font-weight:700;font-variant-numeric:tabular-nums}.tiny{font-size:17px;fill:${theme.muted}}.caption{font-size:22px;fill:${theme.muted}}</style>${headerBrand}<text x="${width-pad}" y="${headerY}" text-anchor="end" class="date">${esc(copy.date(model.day))}</text><text x="${pad}" y="${heroY}" class="hero">${totalText}</text><text x="${pad}" y="${heroY+42}" class="total-label">${totalLabel}</text>${descriptor?`<text x="${width-pad}" y="${heroY+38}" text-anchor="end" class="caption">${descriptor}</text>`:''}${statMarkup}<text x="${pad}" y="${chartY}" class="brand">${esc(copy.chart_title)}</text>${chart}${metricMarkup}<path d="M0 ${footerY+25} Q${width*.24} ${footerY-22} ${width*.48} ${footerY+24} T${width} ${footerY+15} V${height} H0Z" fill="${theme.secondary}" opacity=".22"/>${brand}${qr}</svg>`;
   }
   function svgBase64(svg){
     const bytes=new TextEncoder().encode(svg);let binary='';
