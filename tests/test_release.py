@@ -66,7 +66,7 @@ class ReleaseTests(unittest.TestCase):
                      internal_build=45, target='x86_64-pc-windows-msvc', source_revision=REVISION)
         self.archive('ClickPulse-0.1.0-source', {'LICENSE':license_bytes, 'Cargo.toml':(self.root/'Cargo.toml').read_bytes()},
                      manifest_name='source-manifest.json', tag='v0.1.0', revision=REVISION)
-        for name in [mac+'.dmg', intel+'.dmg', win+'-Setup.exe']:
+        for name in [mac+'.dmg', intel+'.dmg', win+'-setup.exe']:
             file = self.packages/name
             file.write_bytes(b'binary fixture')
             self.checksum(file)
@@ -119,13 +119,13 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.release_plan(self.root, 'v0.1.0', require_tag=True)
 
-    def test_complete_candidate_has_ten_assets_and_excludes_old_setup_and_unrelated_files(self):
+    def test_complete_candidate_has_eleven_assets_and_excludes_old_setup_and_unrelated_files(self):
         self.candidate()
         (self.packages/'events.sqlite3').write_bytes(b'private')
         (self.packages/'unrelated.exe').write_bytes(b'unrelated')
         notes = self.prepare()
         files = {file.name for file in self.output.iterdir()}
-        self.assertEqual(len(files), 10)
+        self.assertEqual(len(files), 11)
         self.assertNotIn('ClickPulse-0.1.0-windows-x64-Setup.exe', files)
         self.assertNotIn('events.sqlite3', files)
         self.assertNotIn('unrelated.exe', files)
@@ -139,10 +139,11 @@ class ReleaseTests(unittest.TestCase):
 
         # Every displayed download must exist in the assembled candidate.
         linked_assets = re.findall(r'https://github.com/example/ClickPulse/releases/download/v0\.1\.0/([^()"\s]+)', notes)
-        self.assertEqual(len(linked_assets), 4)
+        self.assertEqual(len(linked_assets), 5)
         self.assertTrue(set(linked_assets).issubset(files))
         self.assertEqual(set(linked_assets), {
             'ClickPulse-0.1.0-windows-x64.zip',
+            'ClickPulse-0.1.0-windows-x64-setup.exe',
             'ClickPulse-0.1.0-macos-arm64.dmg',
             'ClickPulse-0.1.0-macos-x64.dmg',
             'ClickPulse-0.1.0-source.zip',
@@ -195,7 +196,7 @@ class ReleaseTests(unittest.TestCase):
             release.prepare_release(self.root,self.packages,self.output,'v0.3.0',REVISION,'example/ClickPulse')
         external.write_text(good)
         notes=release.prepare_release(self.root,self.packages,self.output,'v0.3.0',REVISION,'example/ClickPulse')
-        self.assertEqual(len(list(self.output.iterdir())),14)
+        self.assertEqual(len(list(self.output.iterdir())),15)
         self.assertIn('Ubuntu 22.04 / 24.04',notes)
         for arch in ['arm64','x64']:
             self.assertIn(f'ClickPulse-0.3.0-linux-{arch}.zip',notes)
@@ -208,6 +209,7 @@ class ReleaseTests(unittest.TestCase):
         buttons = re.findall(r'<a href="([^"]+)"><img src="([^"]+)" alt="([^"]+)" height="28" align="middle"></a>', notes)
         expected = {
             'Windows Portable x64': ('windows-portable-x64', 'windows-x64.zip'),
+            'Windows Installer x64': ('windows-installer-x64', 'windows-x64-setup.exe'),
             'DMG Apple Silicon': ('macos-apple-silicon', 'macos-arm64.dmg'),
             'DMG Intel x64': ('macos-intel-x64', 'macos-x64.dmg'),
             'Linux ZIP x64': ('linux-x64', 'linux-x64.zip'),

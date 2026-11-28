@@ -128,6 +128,7 @@ def release_notes(version, repository, revision, private=False, *, artwork_revis
                 f'<img src="{artwork}{image}.svg?raw=true" alt="{label}" height="28" align="middle"></a>')
 
     windows = button('windows-portable-x64', 'Windows Portable x64', name+'-windows-x64.zip')
+    windows_setup = button('windows-installer-x64', 'Windows Installer x64', name+'-windows-x64-setup.exe')
     mac_arm = button('macos-apple-silicon', 'DMG Apple Silicon', name+'-macos-arm64.dmg')
     mac_intel = button('macos-intel-x64', 'DMG Intel x64', name+'-macos-x64.dmg')
     access = '\nThis private preview requires a GitHub account with repository access.\n' if private else ''
@@ -171,7 +172,7 @@ def release_notes(version, repository, revision, private=False, *, artwork_revis
 
 - **macOS 12+, Apple Silicon:** {mac_arm}
 - **macOS 12+, Intel:** {mac_intel}
-- **Windows 10/11, x64:** {windows}
+- **Windows 10/11, x64:** {windows} {windows_setup}
 {linux}
 [Source code]({downloads}{name}-source.zip) · [Build from source]({base}development.md)
 
@@ -206,7 +207,7 @@ def prepare_release(root, packages, output, tag, revision, repository, private=F
     win = f'ClickPulse-{version}-windows-x64'
     source = f'ClickPulse-{version}-source'
     asset_names = [name+suffix for name,_ in mac_targets for suffix in ['.dmg','.zip']]
-    asset_names += [win+'.zip', source+'.zip'] + [name+'.zip' for name,_ in linux_targets]
+    asset_names += [win+'.zip', win+'-setup.exe', source+'.zip'] + [name+'.zip' for name,_ in linux_targets]
     for name in asset_names:
         file = packages/name
         if file.is_symlink() or not file.is_file() or not file.stat().st_size:

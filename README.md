@@ -16,7 +16,7 @@
   <a href="#install"><img src="assets/badges/linux.svg" height="24" alt="Linux: Ubuntu 22.04 / 24.04"></a>
 </p>
 
-<p align="center"><a href="https://github.com/endNone/ClickPulse/releases/latest">Download packages</a>. You can also <a href="docs/development.md">build from source</a>.</p>
+<p align="center"><a href="https://github.com/luoliguang/ClickPulse-Social/releases/latest">Download packages</a>. You can also <a href="docs/development.md">build from source</a>.</p>
 
 
 <p align="center">Your key and click statistics stay on your device.<br>No account, no telemetry.</p>
@@ -40,9 +40,9 @@
 
 ## Install
 
-- **macOS 12+** (Apple Silicon / Intel): [Download DMG](https://github.com/endNone/ClickPulse/releases/latest)
-- **Windows 10 / 11** (x64): [Download portable ZIP](https://github.com/endNone/ClickPulse/releases/latest)
-- **Linux** (Ubuntu 22.04 / 24.04): [Download](https://github.com/endNone/ClickPulse/releases/latest)
+- **macOS 12+** (Apple Silicon / Intel): [Download DMG](https://github.com/luoliguang/ClickPulse-Social/releases/latest)
+- **Windows 10 / 11** (x64): [Download installer](https://github.com/luoliguang/ClickPulse-Social/releases/latest) or [portable ZIP](https://github.com/luoliguang/ClickPulse-Social/releases/latest)
+- **Linux** (Ubuntu 22.04 / 24.04): [Download](https://github.com/luoliguang/ClickPulse-Social/releases/latest)
 
 ### Install with Homebrew or Scoop
 

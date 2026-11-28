@@ -2,10 +2,12 @@
 
 ## 1. Download
 
-[Download the portable ZIP](https://github.com/endNone/ClickPulse/releases/latest) for Windows 10/11 x64, or use [Scoop](package-managers.md#windows-scoop-bucket).
+Choose one:
 
-1. Extract the entire folder to a permanent location, such as `%LOCALAPPDATA%\Programs\ClickPulse`.
-2. Open **ClickPulse.exe** from the extracted folder.
+- **Installer (recommended):** download the `windows-x64-setup.exe` asset from the [latest release](https://github.com/luoliguang/ClickPulse-Social/releases/latest), run it, and follow the setup wizard. It installs ClickPulse to `%LOCALAPPDATA%\Programs\ClickPulse Social` and adds Start-menu shortcuts; you can uninstall it from **Settings → Apps**.
+- **Portable ZIP:** [download the portable ZIP](https://github.com/luoliguang/ClickPulse-Social/releases/latest) for Windows 10/11 x64, or use [Scoop](package-managers.md#windows-scoop-bucket). Extract the entire folder to a permanent location, then open **ClickPulse.exe**.
+
+The installer is a convenience wrapper around the same portable files; it does not sign the app.
 
 ## 2. First launch
 
@@ -32,7 +34,7 @@ Smart App Control can block ClickPulse and has no individual-app exception. On a
 
 </details>
 
-**How do I update?** Open **Settings → Application → Check for updates**, then **Update & restart**. Daily checks can be turned off. Version 0.2.0 or earlier needs one manual update.
+**How do I update?** Open **Settings → Application → Check for updates**, then **Update & restart**. Daily checks can be turned off. Version 0.2.0 or earlier needs one manual update. Installer and portable installs update the same way.
 
 **Installed with Scoop?** Quit ClickPulse, then run `scoop update clickpulse`. See [package-manager updates](package-managers.md#windows-scoop-bucket).
 
