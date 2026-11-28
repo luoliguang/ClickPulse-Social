@@ -355,6 +355,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "clap",
+ "clipboard-win",
  "core-foundation",
  "core-graphics",
  "crossbeam-channel",

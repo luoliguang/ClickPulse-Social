@@ -836,7 +836,14 @@ pub fn run(
                             ));
                         }
                         Request::CopyShare { png_base64 } => {
-                            let status = match share::copy_png(&png_base64) {
+                            #[cfg(target_os = "windows")]
+                            let result = {
+                                use tao::platform::windows::WindowExtWindows;
+                                share::copy_png(&png_base64, window.hwnd() as _)
+                            };
+                            #[cfg(not(target_os = "windows"))]
+                            let result = share::copy_png(&png_base64);
+                            let status = match result {
                                 Ok(()) => "copied",
                                 Err(error) => {
                                     eprintln!("Could not copy share card: {error:#}");
