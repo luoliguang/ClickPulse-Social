@@ -245,9 +245,9 @@ const LEADERBOARD_HONORS=[
   {min:10000,key:'king',tone:'amber',icon:'king'},
   {min:7500,key:'intense',tone:'bronze',icon:'lightning'},
   {min:5000,key:'warrior',tone:'blue',icon:'keyboard'},
-  {min:2500,key:'dedicated',tone:'green',icon:'sprout'},
+  {min:3000,key:'dedicated',tone:'neutral',icon:'sprout'},
   {min:1000,key:'steady',tone:'silver',icon:'coffee'},
-  {min:0,key:'focused',tone:'neutral',icon:'hourglass'}
+  {min:0,key:'focused',tone:'green',icon:'hourglass'}
 ];
 const LEADERBOARD_HONOR_FALLBACK=LEADERBOARD_HONORS[LEADERBOARD_HONORS.length-1];
 const LEADERBOARD_HONOR_ICONS={
