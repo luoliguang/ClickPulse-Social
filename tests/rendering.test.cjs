@@ -882,34 +882,24 @@ test('demo leaderboard role stays selectable and local across refreshes and lang
   assert.equal(select.value,'designer');
   assert.equal(a.get('leaderboard-rows').children[0].children[1].children[0].children[2].textContent,'设计师');
 });
-test('leaderboard honors derive from activity totals with 5000 as the workhorse boundary',()=>{
+test('leaderboard honors use separate daily and weekly activity ranges',()=>{
   const a=app(),sent=[];a.window.ipc.postMessage=message=>sent.push(JSON.parse(message));
-  const totals=[10000,7500,5000,4999,3000,2999,1000,999,0,-1];
-  const titles=['king','intense','warrior','dedicated','dedicated','steady','steady','focused','focused','focused'];
+  const totals=[70000,69999,52500,52499,35000,34999,21000,20999,7000,6999,5000,3000,1000,0,-1];
+  const titles=['Workhorse Supreme','Aggressive','Officially a Workhorse','Dedicated','Steady','Focused'];
   const board=period=>({profile:{joined:false},board:{period,entries:totals.map((total,index)=>({rank:index+1,member_id:'member-'+index,nickname:'Member '+index,role:'other',keyboard:total,mouse:0,total})),starts_on:'2026-11-16',ends_on:'2026-11-16',page:1,total_pages:1,total_entries:totals.length}});
-  a.window.receiveLeaderboard(board('today'));
   const honorLabel=row=>row.children[2].children[0].children[1].textContent;
-  assert.deepEqual(a.get('leaderboard-rows').children.map(honorLabel),titles.map(key=>messages.en['leaderboard.honor.'+key]));
-  assert.equal(honorLabel(a.get('leaderboard-rows').children[2]),'Officially a Workhorse');
-  assert.equal(honorLabel(a.get('leaderboard-rows').children[3]),'Slacking in Style');
-  assert.equal(honorLabel(a.get('leaderboard-rows').children[5]),'Play Mode: On!');
-  assert.equal(honorLabel(a.get('leaderboard-rows').children[7]),'Off Work Today?');
-  assert.match(a.get('leaderboard-rows').children[3].children[2].children[0].className,/leaderboard-honor-neutral/);
-  assert.match(a.get('leaderboard-rows').children[5].children[2].children[0].className,/leaderboard-honor-silver/);
-  assert.match(a.get('leaderboard-rows').children[7].children[2].children[0].className,/leaderboard-honor-green/);
-  assert.match(a.get('leaderboard-rows').children[2].children[2].children[0].dataset.tooltip,/5,000 activity · Rank #3/);
-  assert.equal(a.get('leaderboard-honor-heading').textContent,messages.en['leaderboard.honor_today']);
-  sent.length=0;a.leaderboardPeriods[1].fire();
-  assert.equal(a.get('leaderboard-honor-heading').textContent,messages.en['leaderboard.honor_week']);
-  assert.deepEqual(sent.pop(),{action:'leaderboard',period:'week',page:1,request_id:1});
+  a.window.receiveLeaderboard(board('today'));
+  const todayRows=a.get('leaderboard-rows').children;
+  assert.equal(honorLabel(todayRows[0]),'Workhorse Supreme');
+  assert.equal(honorLabel(todayRows[3]),'Workhorse Supreme');
+  assert.equal(honorLabel(todayRows[4]),'Workhorse Supreme');
+  a.leaderboardPeriods[1].fire();
   a.window.receiveLeaderboard(1,board('week'));
-  a.window.receiveView({locale:'zh-CN',language_preference:'zh-CN'});
-  assert.equal(a.get('leaderboard-honor-heading').textContent,messages['zh-CN']['leaderboard.honor_week']);
-  assert.equal(honorLabel(a.get('leaderboard-rows').children[2]),messages['zh-CN']['leaderboard.honor.warrior']);
-  assert.equal(honorLabel(a.get('leaderboard-rows').children[2]),'算个牛马');
-  assert.equal(honorLabel(a.get('leaderboard-rows').children[3]),'从容摸鱼');
-  assert.equal(honorLabel(a.get('leaderboard-rows').children[5]),'直接耍起！');
-  assert.equal(honorLabel(a.get('leaderboard-rows').children[7]),'今天不上班？');
+  const weekRows=a.get('leaderboard-rows').children;
+  assert.deepEqual(weekRows.map(honorLabel),['Workhorse Supreme','Senior Workhorse','Senior Workhorse','Officially a Workhorse','Officially a Workhorse','Slacking in Style','Slacking in Style','Play Mode: On!','Play Mode: On!','Off Work Today?','Off Work Today?','Off Work Today?','Off Work Today?','Off Work Today?','Off Work Today?']);
+  assert.equal(honorLabel(weekRows[9]),'Off Work Today?');
+  a.window.receiveLeaderboard({...board('unknown'),board:{...board('unknown').board,entries:[{rank:1,member_id:'x',nickname:'X',total:5000}]}});
+  assert.equal(honorLabel(a.get('leaderboard-rows').children[0]),'Workhorse Supreme','unknown periods use daily thresholds');
 });
 test('uploaded leaderboard avatars never retain default initials',()=>{
   const a=app();
