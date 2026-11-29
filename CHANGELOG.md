@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.12 · 2026-11-29
+
+### Fixed
+
+- Explain why an update cannot install instead of opening the release page.
+- Distinguish an unwritable install location from a failed download.
+
 ## 0.4.11 · 2026-11-29
 
 ### Improved
