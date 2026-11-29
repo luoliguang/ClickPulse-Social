@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.11 · 2026-11-29
+
+### Improved
+
+- Check for updates every three hours instead of once a day.
+- Recognize weekly leaderboard achievements with dedicated honor thresholds.
+
 ## 0.4.10 · 2026-11-29
 
 ### New
