@@ -180,9 +180,9 @@ mod tests {
     }
 
     #[test]
-    fn failed_checks_retry_a_bounded_number_of_times_then_wait_a_day() {
+    fn failed_checks_retry_a_bounded_number_of_times_then_wait_for_next_interval() {
         // A check right after login or wake often runs before the network is
-        // back. Retry in-process without changing the persisted daily window.
+        // back. Retry in-process without changing the persisted check interval.
         let mut controller = Controller::new(false, false);
         controller.automatic_allowed = true;
         let start = 1_794_310_000;
@@ -192,14 +192,14 @@ mod tests {
             assert_eq!(controller.view.status, "idle");
             assert!(!controller.automatic_due(true, Some(now), now + delay - 1));
             assert!(controller.automatic_due(true, Some(now), now + delay));
-            // Turning the daily preference off also stops pending retries.
+            // Turning automatic checks off also stops pending retries.
             assert!(!controller.automatic_due(false, Some(now), now + delay));
             now += delay;
         }
         failed(&mut controller, now);
         assert_eq!(controller.retry_at, None);
-        assert!(!controller.automatic_due(true, Some(now), now + RETRY_DELAYS[2] * 4));
-        assert!(controller.automatic_due(true, Some(now), now + 86_400));
+        assert!(!controller.automatic_due(true, Some(now), now + RETRY_DELAYS[2]));
+        assert!(controller.automatic_due(true, Some(now), now + 3 * 60 * 60));
         // A success clears the backoff; the next failure starts over.
         controller.view.status = "checking";
         controller.receive(Event::Checked {
@@ -311,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_daily_window_gets_a_fresh_bounded_retry_cycle() {
+    fn a_new_check_interval_gets_a_fresh_bounded_retry_cycle() {
         let mut controller = Controller::new(false, false);
         let mut now = 100_000;
         for delay in RETRY_DELAYS {
