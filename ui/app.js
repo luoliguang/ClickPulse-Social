@@ -101,9 +101,9 @@ function renderMiniUpdate(){
   trigger.hidden=!miniOffered;
   if(!miniOffered){closeMiniUpdate();if(snoozed){const delay=Math.min(2147483647,Math.max(0,until*1000-Date.now()));updateSnoozeTimer=setTimeout(()=>{updateSnoozeTimer=null;renderMiniUpdate();},delay);}return;}
   $('mini-update-title').textContent=t('update.mini_title',{version});
-  const install=$('mini-update-install'),manual=!!updateState.update_command||!updateState.can_install;
-  install.textContent=t(manual?'update.details':'update.install');
-  install.dataset.action=manual?'details':'install';
+  const install=$('mini-update-install');
+  install.textContent=t('update.install');
+  install.dataset.action='install';
 }
 function renderUpdateState(){
   const button=$('check-updates'),status=$('update-status'),details=$('update-details');
@@ -111,6 +111,7 @@ function renderUpdateState(){
   const state=updateState,available=['available','ready'].includes(state.status),managed=!!state.update_command;
   const currentVersion=$('update-current-version');
   if(currentVersion)setSelectableText(currentVersion,state.current?t('update.current_version',{version:state.current}):'');
+  const hasInstallError=!!state.install_error;
   const key={checking:'update.checking',current:'update.current',ready:'update.ready',available:managed||state.can_install?'update.available':'update.manual',error:'update.failed',verifying:'update.verifying',preparing:'update.preparing',installing:'update.restarting'}[state.status];
   const hasTotal=state.total>0,percent=hasTotal?Math.min(100,Math.floor(state.received/state.total*100)):0;
   const speed=state.status==='downloading'?calculateDownloadSpeed():'';
@@ -120,7 +121,7 @@ function renderUpdateState(){
   const managedHint=$('update-managed');
   if(managedHint){managedHint.hidden=!managed;setSelectableText(managedHint,managed?t('update.managed',{manager:state.update_command.startsWith('winget ')?'WinGet':'Scoop',command:state.update_command}):'');}
   const installHelp=$('update-install-help');
-  if(installHelp){installHelp.hidden=!available||managed||state.can_install||state.automatic===false;setSelectableText(installHelp,t('update.install_help'));}
+  if(installHelp){installHelp.hidden=!available||state.can_install||state.automatic===false;setSelectableText(installHelp,state.update_command?t('update.managed',{manager:state.update_command.startsWith('winget ')?'WinGet':'Scoop',command:state.update_command}):hasInstallError?t('update.install_unavailable',{reason:state.install_error}):t('update.install_help'));}
   // Demo, read-only and independent sessions cannot schedule checks or change
   // the installed app's preference, so show why the switch is unavailable.
   const scheduled=state.automatic!==false;
@@ -188,7 +189,7 @@ $('check-updates')?.addEventListener('click',()=>{
 $('update-details')?.addEventListener('click',event=>{event.preventDefault();send('update_release');});
 $('header-update')?.addEventListener('click',()=>{
   if(updateBusy()||!['available','ready'].includes(updateState.status))return;
-  send(updateState.update_command||!updateState.can_install?'update_release':'install_update');
+  send(updateState.automatic===false?'update_release':'install_update');
 });
 $('automatic-updates')?.addEventListener('change',event=>{
   if(updateInstalling()||updateState.automatic===false)return;

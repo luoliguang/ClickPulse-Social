@@ -884,6 +884,14 @@ pub fn run(
                         Request::InstallUpdate {} => {
                             if data_job.is_some() {
                                 toast(&webview, &locale.text("storage.processing"));
+                            } else if !updates.install_available() {
+                                let reason = updates.install_error().unwrap_or_else(|| {
+                                    "Update is not available for this installation".into()
+                                });
+                                let message = locale
+                                    .text("update.install_unavailable")
+                                    .replace("{reason}", &reason);
+                                toast(&webview, &message);
                             } else if let Err(error) = updates.install(snapshot_proxy.clone()) {
                                 report_error(&webview, locale, "update.failed", &error);
                             }

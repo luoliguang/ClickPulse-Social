@@ -436,6 +436,7 @@ struct View {
     version: Option<String>,
     can_install: bool,
     update_command: Option<&'static str>,
+    install_error: Option<String>,
     /// False in demo, read-only source and independent sessions.
     automatic: bool,
     demo: bool,
@@ -465,6 +466,12 @@ pub(super) struct Controller {
 impl Controller {
     pub fn new(allowed: bool, demo_update_available: bool) -> Self {
         let demo_update = demo_update_available && !allowed;
+        let installation = if allowed {
+            updater::installation().map_err(|error| error.to_string())
+        } else {
+            Err("Update from the normal installed application".into())
+        };
+        let install_error = installation.as_ref().err().cloned();
         Self {
             log_path: allowed
                 .then(clickpulse::platform::log_path)
@@ -475,6 +482,7 @@ impl Controller {
                 version: demo_update.then(|| "9.9.9-demo".to_string()),
                 can_install: false,
                 update_command: allowed.then(updater::package_update_command).flatten(),
+                install_error,
                 automatic: allowed,
                 demo: demo_update,
                 received: 0,
@@ -488,11 +496,7 @@ impl Controller {
             failures: 0,
             retry_at: None,
             checked_version: None,
-            installation: if allowed {
-                updater::installation().map_err(|e| e.to_string())
-            } else {
-                Err("Update from the normal installed application".into())
-            },
+            installation,
             id: 0,
             guard: None,
             notice: if allowed {
@@ -534,6 +538,18 @@ impl Controller {
             changed = true;
         }
         changed
+    }
+    pub fn install_available(&self) -> bool {
+        self.view.can_install && self.view.update_command.is_none()
+    }
+    pub fn install_error(&self) -> Option<String> {
+        if let Some(command) = self.view.update_command {
+            Some(format!(
+                "Use the package manager to update this installation: {command}"
+            ))
+        } else {
+            self.view.install_error.clone()
+        }
     }
     pub fn automatic_due(&self, enabled: bool, last_attempt: Option<i64>, now: i64) -> bool {
         self.automatic_allowed
@@ -760,6 +776,7 @@ impl Controller {
                     };
                     self.view.can_install =
                         self.installation.is_ok() && self.view.update_command.is_none();
+                    self.view.install_error = self.installation.as_ref().err().cloned();
                     self.candidate = Some(candidate);
                 }
                 Ok(None) => {
