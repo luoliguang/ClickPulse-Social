@@ -33,10 +33,10 @@ fn daily_schedule_survives_restarts_failures_and_clock_changes() {
     let now = 1_794_310_000;
     assert!(daily_check_due(None, now));
     assert!(!daily_check_due(Some(now), now));
-    assert!(!daily_check_due(Some(now), now + 86_399));
-    assert!(daily_check_due(Some(now), now + 86_400));
+    assert!(!daily_check_due(Some(now), now + 3 * 60 * 60 - 1));
+    assert!(daily_check_due(Some(now), now + 3 * 60 * 60));
     assert!(daily_check_due(Some(now), now + 7 * 86_400));
-    // A backwards clock starts a fresh daily interval instead of suppressing
+    // A backwards clock starts a fresh interval instead of suppressing
     // checks until a stale future timestamp is reached.
     assert!(daily_check_due(Some(now + 3600), now));
     assert!(daily_check_due(Some(i64::MIN), i64::MAX));

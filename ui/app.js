@@ -78,7 +78,7 @@ function renderMiniUpdate(){
   const offered=available&&!snoozed;
   const header=$('header-update'),headerBusy=updateBusy();
   if(header){
-    const shouldShow=!view.demo&&(available||headerBusy);
+    const shouldShow=available||headerBusy;
     header.hidden=!shouldShow;
     header.disabled=headerBusy;
     header.classList.toggle('update-header-active',shouldShow&&available);

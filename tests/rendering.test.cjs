@@ -1176,6 +1176,19 @@ test('daily update preference and last attempt survive UI refresh and language c
     }
   }
 });
+test('demo update preview shows the header without enabling installation',()=>{
+  const a=app('macos'),sent=[];a.window.ipc.postMessage=m=>sent.push(JSON.parse(m));
+  // Plain demo: no simulated version, so the header stays hidden.
+  a.window.receiveUpdateState({status:'idle',current:'0.2.0',automatic:false});
+  assert.equal(a.get('header-update').hidden,true);
+  // Simulated available update (--demo-update-available) renders the top-right control.
+  a.window.receiveUpdateState({status:'available',version:'9.9.9-demo',can_install:false,automatic:false});
+  assert.equal(a.get('header-update').hidden,false);
+  assert.equal(a.get('header-update-text').textContent,messages.en['update.available_short']);
+  // No install path: the switch stays off and the header opens release notes only.
+  assert.equal(a.get('automatic-updates').disabled,true);
+  a.get('header-update').fire();assert.deepEqual(sent.pop(),{action:'update_release'});
+});
 test('demo, read-only and independent sessions cannot change the installed app daily check',()=>{
   for(const locale of Object.keys(messages)){
     const a=app('macos'),sent=[];a.window.ipc.postMessage=m=>sent.push(JSON.parse(m));

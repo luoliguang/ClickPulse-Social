@@ -28,8 +28,10 @@ const MAX_FILES: usize = 2048;
 
 /// Persist the last attempt, including failures, so restarts and offline periods
 /// do not turn the desktop's refresh loop into repeated network requests.
+const CHECK_INTERVAL_SECS: i64 = 3 * 60 * 60;
+
 pub fn daily_check_due(last_attempt: Option<i64>, now: i64) -> bool {
-    last_attempt.is_none_or(|last| now < last || now.saturating_sub(last) >= 24 * 60 * 60)
+    last_attempt.is_none_or(|last| now < last || now.saturating_sub(last) >= CHECK_INTERVAL_SECS)
 }
 
 /// Persist a deferred in-app reminder and the newest version already shown.

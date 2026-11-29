@@ -38,6 +38,9 @@ struct Cli {
     /// Preview synthetic data without opening a database or capturing input
     #[arg(long)]
     demo: bool,
+    /// Show a local-only simulated update in the demo window
+    #[arg(long, requires = "demo")]
+    demo_update_available: bool,
     /// Start in the menu bar or system tray
     #[arg(long)]
     background: bool,
@@ -226,6 +229,7 @@ fn run(cli: Cli) -> Result<()> {
             setup_pending,
             background: cli.background,
             mini: cli.mini,
+            demo_update_available: cli.demo_update_available,
         },
     );
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]

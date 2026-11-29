@@ -121,6 +121,7 @@ pub struct Options {
     pub setup_pending: bool,
     pub background: bool,
     pub mini: bool,
+    pub demo_update_available: bool,
 }
 
 pub fn run(
@@ -445,8 +446,10 @@ pub fn run(
     let mut next_data_job = 0u64;
     let mut quit_after_data = false;
     let mut data_notice: Option<DataNotice> = None;
-    let mut updates =
-        updates::Controller::new(options.owned && !demo && !source_mode && !setup_pending);
+    let mut updates = updates::Controller::new(
+        options.owned && !demo && !source_mode && !setup_pending,
+        demo && options.demo_update_available,
+    );
     #[cfg(windows)]
     if options.owned
         && !demo

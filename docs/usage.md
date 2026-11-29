@@ -44,9 +44,9 @@ Dropdown menus are rendered inside the app: use arrow keys to browse, Enter or S
 
 ## Check for updates
 
-In **Settings → Application → App updates**, click **Check for updates**, or leave daily checks enabled. In 0.3.1, a newer version downloads automatically in the background. When it is ready, click **Update & restart** to save pending activity, install and reopen. Downloading alone never installs or restarts the app.
+In **Settings → Application → App updates**, click **Check for updates**, or leave automatic checks enabled. In 0.3.1, a newer version downloads automatically in the background. When it is ready, click **Update & restart** to save pending activity, install and reopen. Downloading alone never installs or restarts the app.
 
-Turn off **Check automatically every day** to stop scheduled checks; manual checks remain available. Checks run once per 24-hour window while the app is open, including in the background. The last attempt is remembered across restarts. Temporary connection failures retry a few times without interrupting recording.
+Turn off **Check automatically every 3 hours** to stop scheduled checks; manual checks remain available. Checks run once per 3-hour window while the app is open, including in the background. The last attempt is remembered across restarts. Temporary connection failures retry a few times without interrupting recording.
 
 Scoop and WinGet installations show their own upgrade command in Settings. Quit ClickPulse before running it. If a manual installation cannot update in its current location, Settings explains how to proceed. Demo and read-only sessions do not download updates or change your saved update preference.
 

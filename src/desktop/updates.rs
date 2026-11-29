@@ -46,7 +46,7 @@ mod tests {
             "scoop update clickpulse",
             "winget upgrade --id endNone.ClickPulse --exact",
         ] {
-            let mut controller = Controller::new(false);
+            let mut controller = Controller::new(false, false);
             controller.automatic_allowed = true;
             controller.view.update_command = Some(command);
             // Even a stale installable result must not override package ownership.
@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn only_installable_owned_updates_download_and_failed_downloads_do_not_restart() {
-        let mut controller = Controller::new(false);
+        let mut controller = Controller::new(false, false);
         controller.installation = Ok(Installation {
             root: PathBuf::from("unused"),
             target: Target::MacArm64,
@@ -126,7 +126,7 @@ mod tests {
         let target = Target::current().unwrap();
         let candidate = updater::check("0.0.0", target).unwrap().unwrap();
         let version = candidate.version.clone();
-        let mut controller = Controller::new(false);
+        let mut controller = Controller::new(false, false);
         controller.automatic_allowed = true;
         controller.installation = Ok(Installation {
             root: PathBuf::from("never-installed"),
@@ -183,7 +183,7 @@ mod tests {
     fn failed_checks_retry_a_bounded_number_of_times_then_wait_a_day() {
         // A check right after login or wake often runs before the network is
         // back. Retry in-process without changing the persisted daily window.
-        let mut controller = Controller::new(false);
+        let mut controller = Controller::new(false, false);
         controller.automatic_allowed = true;
         let start = 1_794_310_000;
         let mut now = start;
@@ -210,7 +210,7 @@ mod tests {
         failed(&mut controller, now);
         assert_eq!(controller.retry_at, Some(now + RETRY_DELAYS[0]));
         // Excluded sessions never schedule automatic retries.
-        let mut excluded = Controller::new(false);
+        let mut excluded = Controller::new(false, false);
         failed(&mut excluded, now);
         assert!(!excluded.automatic_due(true, Some(now), now + 86_400));
         assert!(!excluded.view.automatic);
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn a_failed_recheck_keeps_the_update_already_offered() {
-        let mut controller = Controller::new(false);
+        let mut controller = Controller::new(false, false);
         controller.automatic_allowed = true;
         controller.candidate = Some(Candidate::placeholder("9.9.9"));
         failed(&mut controller, 1);
@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn background_errors_are_quiet_but_manual_and_install_errors_remain_visible() {
-        let mut controller = Controller::new(false);
+        let mut controller = Controller::new(false, false);
         controller.automatic_allowed = true;
         failed(&mut controller, 100_000);
         assert_eq!(controller.view.status, "idle");
@@ -271,7 +271,7 @@ mod tests {
     fn update_errors_persist_with_source_and_time_without_changing_ui_behavior() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("logs/clickpulse.log");
-        let mut controller = Controller::new(false);
+        let mut controller = Controller::new(false, false);
         assert!(controller.log_path.is_none());
         controller.log_path = Some(path.clone());
         failed(&mut controller, 100_000);
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn a_new_daily_window_gets_a_fresh_bounded_retry_cycle() {
-        let mut controller = Controller::new(false);
+        let mut controller = Controller::new(false, false);
         let mut now = 100_000;
         for delay in RETRY_DELAYS {
             failed(&mut controller, now);
@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn only_current_successful_normal_checks_change_the_notification_queue() {
         let mut notices = updater::UpdateNotifications::default();
-        let mut controller = Controller::new(false);
+        let mut controller = Controller::new(false, false);
         controller.automatic_allowed = true;
         controller.check_source = CheckSource::Automatic;
         controller.id = 2;
@@ -352,7 +352,7 @@ mod tests {
         });
         assert!(controller.sync_notifications(&mut notices));
         assert_eq!(notices.pending(), None);
-        let mut excluded = Controller::new(false);
+        let mut excluded = Controller::new(false, false);
         excluded.receive(Event::Checked {
             id: 0,
             result: Ok(Some(Box::new(Candidate::placeholder("10.0.0")))),
@@ -365,7 +365,7 @@ mod tests {
     fn a_manual_check_marks_its_result_announced_without_a_reminder() {
         for already_pending in [false, true] {
             let mut notices = updater::UpdateNotifications::default();
-            let mut controller = Controller::new(false);
+            let mut controller = Controller::new(false, false);
             controller.automatic_allowed = true;
             if already_pending {
                 // A reminder queued by a background check while the window was hidden
@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn automatic_checks_require_normal_enabled_idle_sessions() {
         // Excluded sessions must not read or consume the installed app's notice.
-        let mut controller = Controller::new(false);
+        let mut controller = Controller::new(false, false);
         assert!(!controller.automatic_due(true, None, 100_000));
         controller.automatic_allowed = true;
         assert!(!controller.automatic_due(false, None, 100_000));
@@ -438,6 +438,7 @@ struct View {
     update_command: Option<&'static str>,
     /// False in demo, read-only source and independent sessions.
     automatic: bool,
+    demo: bool,
     received: u64,
     total: u64,
 }
@@ -462,18 +463,20 @@ pub(super) struct Controller {
     install_after_download: bool,
 }
 impl Controller {
-    pub fn new(allowed: bool) -> Self {
+    pub fn new(allowed: bool, demo_update_available: bool) -> Self {
+        let demo_update = demo_update_available && !allowed;
         Self {
             log_path: allowed
                 .then(clickpulse::platform::log_path)
                 .and_then(Result::ok),
             view: View {
                 current: clickpulse::version::PUBLIC,
-                status: "idle",
-                version: None,
+                status: if demo_update { "available" } else { "idle" },
+                version: demo_update.then(|| "9.9.9-demo".to_string()),
                 can_install: false,
                 update_command: allowed.then(updater::package_update_command).flatten(),
                 automatic: allowed,
+                demo: demo_update,
                 received: 0,
                 total: 0,
             },
