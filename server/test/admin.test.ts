@@ -102,22 +102,72 @@ test('admin member list coerces totals and escapes search wildcards', async () =
   const env = withAdminEnv();
   const originalQuery = pool.query.bind(pool);
   let capturedValues: unknown[] = [];
+  let countedValues: unknown[] = [];
   try {
     (pool as any).query = async (sql: string, values: unknown[]) => {
+      if (sql.includes('COUNT(*)::int total')) { countedValues = values; return { rows: [{ total: 7 }] }; }
       assert.match(sql, /FROM leaderboard_members m LEFT JOIN leaderboard_daily_stats/);
       capturedValues = values;
-      return { rows: [{ id: 'member-1', nickname: 'Luo', role: 'other', activity_visible: false, created_at: '2026-01-01T00:00:00Z', devices: 2, last_seen_at: '2026-01-02T00:00:00Z', today_keyboard: '120', today_mouse: '80', week_keyboard: '300', week_mouse: '200', stats_days: 3 }] };
+      return { rows: [{ id: 'member-1', nickname: 'Luo', role: 'other', activity_visible: false, created_at: '2026-01-01T00:00:00Z', devices: 2, last_seen_at: '2026-01-02T00:00:00Z', today_keyboard: '120', today_mouse: '80', week_keyboard: '300', week_mouse: '200', total_keyboard: '900', total_mouse: '600', first_day: '2025-12-01', last_day: '2026-01-02', stats_days: 3 }] };
     };
     const app = buildApp();
-    const response = await app.inject({ method: 'GET', url: '/admin/api/members?query=a%25b&limit=5', headers: env.headers });
+    const response = await app.inject({ method: 'GET', url: '/admin/api/members?query=a%25b&limit=5&page=2', headers: env.headers });
     assert.equal(response.statusCode, 200);
     const body = response.json();
     assert.equal(body.members[0].today_keyboard, 120);
     assert.equal(body.members[0].today_mouse, 80);
+    assert.equal(body.members[0].total_keyboard, 900);
+    assert.equal(body.members[0].total_mouse, 600);
     assert.equal(body.members[0].devices, 2);
     assert.equal(body.members[0].stats_days, 3);
+    assert.equal(body.total, 7);
+    assert.equal(body.page, 2);
+    assert.equal(body.page_size, 5);
+    assert.equal(body.pages, 2);
     assert.equal(capturedValues[3], 'a\\%b');
     assert.equal(capturedValues[4], 5);
+    assert.equal(capturedValues[5], 5);
+    assert.deepEqual(countedValues, ['a\\%b']);
+    const clamped = await app.inject({ method: 'GET', url: '/admin/api/members?limit=5&page=9', headers: env.headers });
+    assert.equal(clamped.statusCode, 200);
+    assert.equal(clamped.json().page, 2);
+    assert.equal(clamped.json().pages, 2);
+    assert.equal(capturedValues[5], 5);
+    await app.close();
+  } finally {
+    (pool as any).query = originalQuery;
+    env.restore();
+  }
+});
+
+test('admin overview sums daily totals and fills missing days', async () => {
+  const env = withAdminEnv();
+  const originalQuery = pool.query.bind(pool);
+  const today = shanghaiDate(0);
+  const yesterday = shanghaiDate(-1);
+  try {
+    (pool as any).query = async (sql: string) => {
+      if (sql.includes('COUNT(DISTINCT s.member_id)')) return { rows: [{ members: 4, active_today: 3 }] };
+      if (sql.includes('all_keyboard')) return { rows: [{ all_keyboard: '5000', all_mouse: '4000', today_keyboard: '120', today_mouse: '80', week_keyboard: '900', week_mouse: '600' }] };
+      if (sql.includes('GROUP BY day')) return { rows: [{ day: today, keyboard: '120', mouse: '80' }, { day: yesterday, keyboard: '240', mouse: '160' }] };
+      if (sql.includes('FROM leaderboard_invitations')) return { rows: [{ active: 2, remaining_slots: '7' }] };
+      throw new Error('unexpected query ' + sql);
+    };
+    const app = buildApp();
+    const response = await app.inject({ method: 'GET', url: '/admin/api/overview', headers: env.headers });
+    assert.equal(response.statusCode, 200);
+    const body = response.json();
+    assert.equal(body.members, 4);
+    assert.equal(body.active_today, 3);
+    assert.equal(body.all_keyboard, 5000);
+    assert.equal(body.week_mouse, 600);
+    assert.equal(body.invitations.active, 2);
+    assert.equal(body.invitations.remaining_slots, 7);
+    assert.equal(body.days.length, 7);
+    assert.equal(body.days[6].day, today);
+    assert.equal(body.days[6].keyboard, 120);
+    assert.equal(body.days[5].day, yesterday);
+    assert.equal(body.days[0].keyboard, 0);
     await app.close();
   } finally {
     (pool as any).query = originalQuery;

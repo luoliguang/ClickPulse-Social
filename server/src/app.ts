@@ -228,14 +228,57 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
     return { ok: true };
   });
 
+  app.get('/admin/api/overview', async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
+    const today = shanghaiDate(0);
+    const week = periodBounds('week');
+    const windowStart = shanghaiDate(-6);
+    const members = await pool.query(`SELECT COUNT(*)::int members,COUNT(DISTINCT s.member_id)::int active_today
+      FROM leaderboard_members m LEFT JOIN leaderboard_daily_stats s ON s.member_id=m.id AND s.day=$1`, [today]);
+    const totals = await pool.query(`SELECT COALESCE(SUM(keyboard),0)::text all_keyboard,COALESCE(SUM(mouse),0)::text all_mouse,
+      COALESCE(SUM(keyboard) FILTER (WHERE day=$1),0)::text today_keyboard,COALESCE(SUM(mouse) FILTER (WHERE day=$1),0)::text today_mouse,
+      COALESCE(SUM(keyboard) FILTER (WHERE day BETWEEN $2 AND $3),0)::text week_keyboard,COALESCE(SUM(mouse) FILTER (WHERE day BETWEEN $2 AND $3),0)::text week_mouse
+      FROM leaderboard_daily_stats`, [today, week.start, week.end]);
+    const recent = await pool.query(`SELECT day::text AS day,SUM(keyboard)::text keyboard,SUM(mouse)::text mouse
+      FROM leaderboard_daily_stats WHERE day BETWEEN $1 AND $2 GROUP BY day`, [windowStart, today]);
+    const counts = new Map<string, { keyboard: number; mouse: number }>();
+    for (const row of recent.rows) counts.set(row.day, { keyboard: Number(row.keyboard), mouse: Number(row.mouse) });
+    const days: { day: string; keyboard: number; mouse: number }[] = [];
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      const day = shanghaiDate(-offset);
+      const value = counts.get(day);
+      days.push({ day, keyboard: value?.keyboard ?? 0, mouse: value?.mouse ?? 0 });
+    }
+    const invites = await pool.query(`SELECT COUNT(*) FILTER (WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW()) AND uses<max_uses)::int active,
+      COALESCE(SUM(GREATEST(0,max_uses-uses)) FILTER (WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW())),0)::text remaining_slots
+      FROM leaderboard_invitations`);
+    const sums = totals.rows[0];
+    return {
+      today,
+      week: { start: week.start, end: week.end },
+      members: Number(members.rows[0].members),
+      active_today: Number(members.rows[0].active_today),
+      invitations: { active: Number(invites.rows[0].active), remaining_slots: Number(invites.rows[0].remaining_slots) },
+      all_keyboard: Number(sums.all_keyboard), all_mouse: Number(sums.all_mouse),
+      today_keyboard: Number(sums.today_keyboard), today_mouse: Number(sums.today_mouse),
+      week_keyboard: Number(sums.week_keyboard), week_mouse: Number(sums.week_mouse),
+      days
+    };
+  });
+
   app.get('/admin/api/members', {
-    schema: { querystring: { type: 'object', additionalProperties: false, properties: { query: { type: 'string', maxLength: 64 }, limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 } } } }
+    schema: { querystring: { type: 'object', additionalProperties: false, properties: { query: { type: 'string', maxLength: 64 }, page: { type: 'integer', minimum: 1, maximum: 100_000, default: 1 }, limit: { type: 'integer', minimum: 1, maximum: 200, default: 20 } } } }
   }, async (request, reply) => {
     if (!requireAdmin(request, reply)) return;
-    const { query = '', limit = 50 } = request.query as { query?: string; limit?: number };
+    const { query = '', page = 1, limit = 20 } = request.query as { query?: string; page?: number; limit?: number };
     const search = query.trim().replace(/[\\%_]/g, value => `\\${value}`);
     const today = shanghaiDate(0);
     const week = periodBounds('week');
+    const counted = await pool.query("SELECT COUNT(*)::int total FROM leaderboard_members m WHERE ($1='' OR m.nickname ILIKE '%'||$1||'%')", [search]);
+    const total = Number(counted.rows[0].total);
+    const pages = Math.max(1, Math.ceil(total / limit));
+    const currentPage = Math.min(page, pages);
+    const offset = (currentPage - 1) * limit;
     const result = await pool.query(`SELECT m.id,m.nickname,m.role,m.activity_visible,m.created_at,
       (SELECT COUNT(*)::int FROM leaderboard_devices d WHERE d.member_id=m.id) devices,
       (SELECT MAX(d.last_seen_at) FROM leaderboard_devices d WHERE d.member_id=m.id) last_seen_at,
@@ -243,20 +286,29 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
       COALESCE(SUM(CASE WHEN s.day=$1 THEN s.mouse ELSE 0 END),0)::text today_mouse,
       COALESCE(SUM(CASE WHEN s.day BETWEEN $2 AND $3 THEN s.keyboard ELSE 0 END),0)::text week_keyboard,
       COALESCE(SUM(CASE WHEN s.day BETWEEN $2 AND $3 THEN s.mouse ELSE 0 END),0)::text week_mouse,
+      COALESCE(SUM(s.keyboard),0)::text total_keyboard,
+      COALESCE(SUM(s.mouse),0)::text total_mouse,
+      MIN(s.day)::text first_day,MAX(s.day)::text last_day,
       COUNT(s.day)::int stats_days
       FROM leaderboard_members m LEFT JOIN leaderboard_daily_stats s ON s.member_id=m.id
       WHERE ($4='' OR m.nickname ILIKE '%'||$4||'%')
       GROUP BY m.id
       ORDER BY COALESCE(MAX(s.updated_at),m.created_at) DESC
-      LIMIT $5`, [today, week.start, week.end, search, limit]);
+      LIMIT $5 OFFSET $6`, [today, week.start, week.end, search, limit, offset]);
     return {
       today,
       week: { start: week.start, end: week.end },
+      page: currentPage,
+      page_size: limit,
+      total,
+      pages,
       members: result.rows.map(row => ({
         id: row.id, nickname: row.nickname, role: row.role, activity_visible: row.activity_visible,
         created_at: row.created_at, devices: Number(row.devices), last_seen_at: row.last_seen_at ?? null,
         today_keyboard: Number(row.today_keyboard), today_mouse: Number(row.today_mouse),
         week_keyboard: Number(row.week_keyboard), week_mouse: Number(row.week_mouse),
+        total_keyboard: Number(row.total_keyboard), total_mouse: Number(row.total_mouse),
+        first_day: row.first_day ?? null, last_day: row.last_day ?? null,
         stats_days: Number(row.stats_days)
       }))
     };
@@ -276,10 +328,16 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
     const range = activityRange(days);
     const stats = await pool.query('SELECT day::text AS day,keyboard,mouse,updated_at FROM leaderboard_daily_stats WHERE member_id=$1 AND day BETWEEN $2 AND $3 ORDER BY day DESC', [id, range.start, range.end]);
     const devices = await pool.query('SELECT id,name,created_at,last_seen_at FROM leaderboard_devices WHERE member_id=$1 ORDER BY created_at ASC', [id]);
+    const totals = await pool.query('SELECT COALESCE(SUM(keyboard),0)::text keyboard,COALESCE(SUM(mouse),0)::text mouse,MIN(day)::text first_day,MAX(day)::text last_day,COUNT(*)::int stats_days FROM leaderboard_daily_stats WHERE member_id=$1', [id]);
+    const sums = totals.rows[0];
     return {
       member: member.rows[0],
       start_day: range.start,
       end_day: range.end,
+      total: {
+        keyboard: Number(sums.keyboard), mouse: Number(sums.mouse), stats_days: Number(sums.stats_days),
+        first_day: sums.first_day ?? null, last_day: sums.last_day ?? null
+      },
       days: stats.rows.map(row => ({ day: row.day, keyboard: Number(row.keyboard), mouse: Number(row.mouse), updated_at: row.updated_at })),
       devices: devices.rows
     };
