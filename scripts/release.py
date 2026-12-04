@@ -171,6 +171,10 @@ def release_notes(version, repository, revision, private=False, *, artwork_revis
                    '- Share daily activity with a redesigned report card and clearer date ranges.\n'
                    '- Recognize leaderboard achievements with a more expressive honor-tier hierarchy.\n'
                    '- Copy generated share cards to the Windows clipboard reliably.\n')
+    elif version == '0.4.13':
+        changes = ('- Inspect, repair, and merge leaderboard members from the administrator page.\n'
+                   '- Keep syncing the remaining days when one day already has a higher stored total.\n'
+                   '- Explain a failed leaderboard request with a localized reason.\n')
     elif version == '0.4.12':
         changes = ('- Explain why an update cannot install instead of opening the release page.\n'
                    '- Distinguish an unwritable install location from a failed download.\n')
