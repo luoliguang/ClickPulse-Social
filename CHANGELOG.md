@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- Inspect, repair, and merge leaderboard members from the administrator page, including per-day totals, stale devices, and reissued recovery codes.
+
+### Fixed
+
+- Keep syncing the remaining days when one day already has a higher stored total instead of blocking every later upload.
+- Explain a failed leaderboard request with a localized reason instead of a bare HTTP status.
+
 ## 0.4.12 · 2026-11-29
 
 ### Fixed

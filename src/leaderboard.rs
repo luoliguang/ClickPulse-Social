@@ -169,6 +169,17 @@ pub struct DailyCount<'a> {
     pub mouse: i64,
 }
 
+/// Result of a statistics upload. The server keeps a stored day that already holds a higher
+/// total and reports it in `rejected` instead of failing the whole batch; older servers omit
+/// the field, which deserializes to an empty list.
+#[derive(Debug, Default, Deserialize)]
+pub struct SyncOutcome {
+    #[serde(default)]
+    pub synced: usize,
+    #[serde(default)]
+    pub rejected: Vec<String>,
+}
+
 /// Returns the set of dates (YYYY-MM-DD) the server accepts for stat uploads.
 /// Server only accepts the most recent 8 calendar days in Asia/Shanghai timezone.
 pub fn allowed_upload_dates() -> HashSet<String> {
@@ -330,6 +341,22 @@ fn json_request<T: Serialize, R: DeserializeOwned>(
     read_json(response)
 }
 
+/// Converts a non-success response into the stable `leaderboard_server_<code>` form the
+/// interface localizes. Reporting the raw status line ("http status: 400") told neither the
+/// member nor support what failed, so a restart or reinstall looked like the only way out.
+fn status_error(response: ureq::http::Response<ureq::Body>) -> anyhow::Error {
+    let code = read_json::<serde_json::Value>(response)
+        .ok()
+        .and_then(|value| {
+            value
+                .pointer("/error/code")
+                .and_then(|code| code.as_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "unknown".to_owned());
+    anyhow::anyhow!("leaderboard_server_{code}")
+}
+
 pub fn join(invite_code: &str, nickname: &str, role: &str) -> Result<(Profile, Vec<String>)> {
     #[derive(Serialize)]
     struct Join<'a> {
@@ -391,13 +418,12 @@ pub fn regenerate_recovery_codes(profile: &Profile) -> Result<Vec<String>> {
     Ok(response.recovery_codes)
 }
 
-pub fn sync(profile: &Profile, days: &[DailyCount<'_>]) -> Result<()> {
+pub fn sync(profile: &Profile, days: &[DailyCount<'_>]) -> Result<SyncOutcome> {
     #[derive(Serialize)]
     struct Payload<'a> {
         days: &'a [DailyCount<'a>],
     }
-    let _: serde_json::Value = json_request("PUT", "/stats", &Payload { days }, Some(profile))?;
-    Ok(())
+    json_request("PUT", "/stats", &Payload { days }, Some(profile))
 }
 
 fn board_url(period: Period, page: u64) -> String {
@@ -422,7 +448,15 @@ pub fn board(profile: Option<&Profile>, period: Period, page: u64) -> Result<Boa
     if let Some(profile) = profile {
         request = request.header("Authorization", &format!("Bearer {}", profile.token));
     }
-    read_json(request.call()?)
+    let response = request
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .call()?;
+    if response.status().as_u16() >= 400 {
+        return Err(status_error(response));
+    }
+    read_json(response)
 }
 
 pub fn me(profile: &Profile) -> Result<Option<bool>> {

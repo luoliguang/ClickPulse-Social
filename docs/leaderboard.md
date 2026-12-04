@@ -13,7 +13,7 @@ When joined, the client may upload only:
 
 The client does not upload typed text, specific key identities, application names, pointer positions, minute-level events, the local SQLite database, or historical lifetime totals. Avatars are cropped locally, re-encoded as WebP without source metadata, and bounded to 200 KiB before upload.
 
-The first release offers a Shanghai-calendar today ranking and Monday-through-Sunday week ranking. It does not offer a lifetime ranking, so imported history cannot create a permanent advantage. Absolute daily values make retries idempotent; the service rejects decreasing totals and implausibly large daily values.
+The first release offers a Shanghai-calendar today ranking and Monday-through-Sunday week ranking. It does not offer a lifetime ranking, so imported history cannot create a permanent advantage. Absolute daily values make retries idempotent. When one uploaded day is lower than the stored total, the service keeps the stored day, uploads the rest of the batch, and reports the kept dates back to the client; an upload only fails when a value is implausibly large or the payload is malformed.
 
 Membership credentials are generated randomly. The server stores only their SHA-256 hashes. Invitation codes are also stored only as hashes and can expire, have limited active-member capacity, or be revoked. Joining occupies one slot; leaving releases that slot so a still-valid invitation can be used again. The maintainer creates and manages them through the password-protected `/admin` page; plaintext codes are returned only once at creation. A member can remove their avatar or leave the leaderboard; leaving deletes the member, daily totals, and avatar from the service.
 
@@ -28,3 +28,16 @@ This detail is **off by default** for every member. A member must explicitly ena
 The API runs independently at `clickpulse.fangdutex.cn` with a dedicated PostgreSQL database, process, port, deployment directory, and private avatar directory. It does not share the pinyin application's database or files. See [`server/README.md`](../server/README.md) for deployment details.
 
 Server-side rate limits and anomaly bounds discourage accidental or casual abuse. Administrator login uses a memory-hard password hash, a short-lived secure cookie, same-origin checks, and rate limiting. A desktop client ultimately controls the numbers it reports, so this is a community feature rather than a cheat-proof competition.
+
+## Data repair
+
+Leaderboard data is repair-only from the desktop client's point of view: a member who reinstalls the application can sign back in with a recovery code, but only the server-side daily totals survive. The `/admin` page therefore exposes a **member data** view (成员数据) for the maintainer:
+
+- search members by nickname, ordered by most recent sync, with today and week totals, device count, and the last sync time;
+- inspect one member's last 30 days of daily values and its signed-in devices;
+- overwrite a single day with an exact keyboard and mouse total when a member's numbers are visibly wrong;
+- sign out a stale device that keeps consuming an old token;
+- reissue all recovery codes for a member and show the plaintext once, which is the fastest fix when a member lost their codes;
+- merge a duplicate membership into the kept one. A merge keeps the larger value of each day, deletes the duplicate member together with its devices and remaining totals, and returns its invitation slot; the administrator must type the duplicate nickname to confirm.
+
+Every repair is logged as a warning on the server. Rewriting a day bypasses the client's monotonic check by design, so it changes both the local member view and the ranking on the next page load.

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAdminSession, createPasswordHash, generateInviteCode, verifyAdminSession, verifyPassword } from '../src/admin';
 import { buildApp } from '../src/app';
+import { pool } from '../src/db';
+import { shanghaiDate } from '../src/domain';
 
 test('admin passwords use bounded scrypt hashes and constant-shape verification', () => {
   const encoded = createPasswordHash('correct horse battery staple');
@@ -84,4 +86,129 @@ test('update mirror serves only allowlisted versioned release assets from the pr
   await app.close();
   await rm(root, { recursive: true, force: true });
   if (previous === undefined) delete process.env.UPDATE_ROOT; else process.env.UPDATE_ROOT = previous;
+});
+
+function withAdminEnv() {
+  const previous = process.env.ADMIN_PASSWORD_HASH;
+  process.env.ADMIN_PASSWORD_HASH = createPasswordHash('correct horse battery staple');
+  const session = createAdminSession(process.env.ADMIN_PASSWORD_HASH);
+  return {
+    headers: { cookie: `clickpulse_admin=${session}`, origin: 'https://clickpulse.fangdutex.cn' },
+    restore: () => { if (previous === undefined) delete process.env.ADMIN_PASSWORD_HASH; else process.env.ADMIN_PASSWORD_HASH = previous; }
+  };
+}
+
+test('admin member list coerces totals and escapes search wildcards', async () => {
+  const env = withAdminEnv();
+  const originalQuery = pool.query.bind(pool);
+  let capturedValues: unknown[] = [];
+  try {
+    (pool as any).query = async (sql: string, values: unknown[]) => {
+      assert.match(sql, /FROM leaderboard_members m LEFT JOIN leaderboard_daily_stats/);
+      capturedValues = values;
+      return { rows: [{ id: 'member-1', nickname: 'Luo', role: 'other', activity_visible: false, created_at: '2026-01-01T00:00:00Z', devices: 2, last_seen_at: '2026-01-02T00:00:00Z', today_keyboard: '120', today_mouse: '80', week_keyboard: '300', week_mouse: '200', stats_days: 3 }] };
+    };
+    const app = buildApp();
+    const response = await app.inject({ method: 'GET', url: '/admin/api/members?query=a%25b&limit=5', headers: env.headers });
+    assert.equal(response.statusCode, 200);
+    const body = response.json();
+    assert.equal(body.members[0].today_keyboard, 120);
+    assert.equal(body.members[0].today_mouse, 80);
+    assert.equal(body.members[0].devices, 2);
+    assert.equal(body.members[0].stats_days, 3);
+    assert.equal(capturedValues[3], 'a\\%b');
+    assert.equal(capturedValues[4], 5);
+    await app.close();
+  } finally {
+    (pool as any).query = originalQuery;
+    env.restore();
+  }
+});
+
+test('admin daily rewrite stores exact values and rejects impossible dates', async () => {
+  const env = withAdminEnv();
+  const originalQuery = pool.query.bind(pool);
+  const statements: { sql: string; values: unknown[] }[] = [];
+  try {
+    (pool as any).query = async (sql: string, values: unknown[] = []) => {
+      statements.push({ sql, values });
+      if (sql.includes('SELECT id FROM leaderboard_members WHERE id=$1')) return { rows: [{ id: values[0] }] };
+      if (sql.includes('INSERT INTO leaderboard_daily_stats')) return { rows: [] };
+      throw new Error(`unexpected query ${sql}`);
+    };
+    const app = buildApp();
+    const memberId = '11111111-1111-4111-8111-111111111111';
+    const written = await app.inject({ method: 'PUT', url: `/admin/api/members/${memberId}/days/2026-01-05`, headers: env.headers, payload: { keyboard: 4321, mouse: 99 } });
+    assert.equal(written.statusCode, 200);
+    const insert = statements.find(item => item.sql.includes('INSERT INTO leaderboard_daily_stats'));
+    assert.deepEqual(insert?.values, [memberId, '2026-01-05', 4321, 99]);
+    const badDate = await app.inject({ method: 'PUT', url: `/admin/api/members/${memberId}/days/2026-02-31`, headers: env.headers, payload: { keyboard: 1, mouse: 1 } });
+    assert.equal(badDate.statusCode, 400);
+    assert.equal(badDate.json().error.code, 'invalid_date');
+    const tooLarge = await app.inject({ method: 'PUT', url: `/admin/api/members/${memberId}/days/2026-01-05`, headers: env.headers, payload: { keyboard: 5_000_001, mouse: 1 } });
+    assert.equal(tooLarge.statusCode, 400);
+    await app.close();
+  } finally {
+    (pool as any).query = originalQuery;
+    env.restore();
+  }
+});
+
+test('admin merge takes the larger day, deletes the duplicate, and refuses a nickname mismatch', async () => {
+  const env = withAdminEnv();
+  const originalQuery = pool.query.bind(pool);
+  const originalConnect = (pool as any).connect;
+  const today = shanghaiDate(0), stale = shanghaiDate(-90);
+  const target = { id: '11111111-1111-4111-8111-111111111111', nickname: 'Luo', avatar_file: null, invitation_id: 'inv-target' };
+  const source = { id: '22222222-2222-4222-8222-222222222222', nickname: 'Luo-old', avatar_file: null, invitation_id: 'inv-source' };
+  try {
+    (pool as any).query = async (sql: string, values: unknown[] = []) => {
+      if (sql.includes('SELECT day::text AS day,keyboard,mouse FROM leaderboard_daily_stats WHERE member_id=$1 AND day BETWEEN')) return { rows: [{ day: today, keyboard: '10', mouse: '5' }] };
+      if (sql.includes('SELECT day::text AS day,keyboard,mouse FROM leaderboard_daily_stats WHERE member_id=$1')) return { rows: [{ day: today, keyboard: '40', mouse: '1' }, { day: stale, keyboard: '7', mouse: '2' }] };
+      if (sql.includes('COUNT(*)::int AS days')) return { rows: [{ days: 2, keyboard: '47', mouse: '3' }] };
+      if (sql.includes('SELECT id,nickname FROM leaderboard_members WHERE id=ANY($1)')) return { rows: [target, source] };
+      throw new Error(`unexpected query ${sql}`);
+    };
+    const app = buildApp({ removeFile: async () => {} });
+    const preview = await app.inject({ method: 'GET', url: `/admin/api/members/${target.id}/merge-preview?source_id=${source.id}`, headers: env.headers });
+    assert.equal(preview.statusCode, 200);
+    const plan = preview.json();
+    assert.equal(plan.source_older_days, 1);
+    assert.equal(plan.days.length, 1);
+    const overlapping = plan.days[0];
+    assert.equal(overlapping.result_keyboard, 40);
+    assert.equal(overlapping.result_mouse, 5);
+    assert.equal(overlapping.overlap, true);
+
+    const executed: string[] = [];
+    let mergedRowCount = 2;
+    (pool as any).connect = async () => ({
+      query: async (sql: string, values: unknown[] = []) => {
+        executed.push(sql.startsWith('INSERT INTO leaderboard_daily_stats') ? 'MOVE' : sql);
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
+        if (sql.includes('FOR UPDATE')) return { rows: [target, source] };
+        if (sql.startsWith('INSERT INTO leaderboard_daily_stats')) return { rows: [], rowCount: mergedRowCount };
+        if (sql.startsWith('DELETE FROM leaderboard_members')) return { rows: [], rowCount: 1 };
+        if (sql.startsWith('UPDATE leaderboard_invitations')) { assert.deepEqual(values, ['inv-source']); return { rows: [] }; }
+        throw new Error(`unexpected statement ${sql}`);
+      },
+      release: () => {}
+    });
+    const mismatched = await app.inject({ method: 'POST', url: `/admin/api/members/${target.id}/merge`, headers: env.headers, payload: { source_id: source.id, confirm: 'someone else' } });
+    assert.equal(mismatched.statusCode, 400);
+    assert.equal(mismatched.json().error.code, 'confirm_mismatch');
+    assert.equal(executed.includes('ROLLBACK'), true);
+    executed.length = 0;
+    const merged = await app.inject({ method: 'POST', url: `/admin/api/members/${target.id}/merge`, headers: env.headers, payload: { source_id: source.id, confirm: 'Luo-old' } });
+    assert.equal(merged.statusCode, 200);
+    assert.equal(merged.json().merged_days, 2);
+    assert.deepEqual(executed.filter(step => step !== 'BEGIN' && step !== 'COMMIT'), ['SELECT id,nickname,avatar_file,invitation_id FROM leaderboard_members WHERE id=ANY($1) FOR UPDATE', 'MOVE', 'DELETE FROM leaderboard_members WHERE id=$1', 'UPDATE leaderboard_invitations SET uses=GREATEST(0,uses-1) WHERE id=$1']);
+    const crossOrigin = await app.inject({ method: 'POST', url: `/admin/api/members/${target.id}/merge`, headers: { cookie: env.headers.cookie, origin: 'https://evil.example' }, payload: { source_id: source.id, confirm: 'Luo-old' } });
+    assert.equal(crossOrigin.statusCode, 403);
+    await app.close();
+  } finally {
+    (pool as any).query = originalQuery;
+    (pool as any).connect = originalConnect;
+    env.restore();
+  }
 });

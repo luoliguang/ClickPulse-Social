@@ -296,8 +296,13 @@ fn sync_core(snapshot: &str, period: Period) -> Result<Value> {
             mouse: *mouse,
         })
         .collect::<Vec<_>>();
-    leaderboard::sync(&profile, &days)?;
-    state(period, 1)
+    let outcome = leaderboard::sync(&profile, &days)?;
+    let mut value = state(period, 1)?;
+    value["sync"] = json!({
+        "synced": outcome.synced,
+        "rejected": outcome.rejected,
+    });
+    Ok(value)
 }
 
 pub(super) fn sync_snapshot(

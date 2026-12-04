@@ -970,6 +970,10 @@ test('leaderboard server errors show an actionable localized reason instead of a
   a.window.receiveLeaderboardError('leaderboard_server_invalid_stats');
   assert.equal(a.get('leaderboard-error').textContent,messages.en['leaderboard.error.invalid_stats']);
   assert.equal(a.get('leaderboard-error').hidden,false);
+  a.window.receiveLeaderboardError('leaderboard_server_unmapped');
+  assert.equal(a.get('leaderboard-error').textContent,messages.en['leaderboard.error.server']);
+  a.window.receiveLeaderboardError('http status: 400');
+  assert.equal(a.get('leaderboard-error').textContent,messages.en['leaderboard.error.server']);
   a.window.receiveLeaderboardError('network offline');
   assert.equal(a.get('leaderboard-error').textContent,'network offline');
 });

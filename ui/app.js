@@ -240,7 +240,7 @@ feedbackOverlay?.addEventListener('keydown',event=>{if(event.key==='Escape'){eve
 
 const LEADERBOARD_MAX_PAGES=10;
 const LEADERBOARD_REQUEST_TIMEOUT=30000;
-let leaderboardPeriod='today',leaderboardBusy=false,leaderboardEditing=false,leaderboardRenamePending=false,leaderboardRenameValue='',demoLeaderboardRole=null,leaderboardState={profile:{joined:false},board:null},leaderboardPage=0,leaderboardRequestTimer=null,leaderboardRequestId=0,leaderboardBackgroundRequestId=0,leaderboardDevicesRequestId=0;
+let leaderboardPeriod='today',leaderboardBusy=false,leaderboardEditing=false,leaderboardRenamePending=false,leaderboardRenameValue='',demoLeaderboardRole=null,leaderboardState={profile:{joined:false},board:null},leaderboardPage=0,leaderboardRequestTimer=null,leaderboardRequestId=0,leaderboardBackgroundRequestId=0,leaderboardDevicesRequestId=0,leaderboardSyncRejected='';
 const LEADERBOARD_ROLES=['developer','designer','product_manager','operations','marketing','data','engineer','researcher','teacher','writer','student','office','finance','sales','hr','customer_support','legal','medical','freelancer','other'];
 const LEADERBOARD_HONORS={
   today:[
@@ -394,10 +394,18 @@ window.receiveLeaderboard=(requestId,state)=>{
   }else{
     leaderboardState=incoming;
   }
-  leaderboardPage=page;setLeaderboardBusy(false);if(renamed)setLeaderboardEditing(false);renderLeaderboard();if(Array.isArray(state.recovery_codes)&&state.recovery_codes.length)showRecoveryCodes(state.recovery_codes);if(typeof state.recovered_days==='number'&&state.recovered_days>0)window.toast(t('leaderboard.recovery_imported',{count:state.recovered_days}));if(!joinedBefore&&state.profile?.joined&&!state.skip_auto_sync)requestLeaderboard(true);
+  leaderboardPage=page;setLeaderboardBusy(false);if(renamed)setLeaderboardEditing(false);renderLeaderboard();if(Array.isArray(state.recovery_codes)&&state.recovery_codes.length)showRecoveryCodes(state.recovery_codes);if(typeof state.recovered_days==='number'&&state.recovered_days>0)window.toast(t('leaderboard.recovery_imported',{count:state.recovered_days}));announceSyncRejected(state);if(!joinedBefore&&state.profile?.joined&&!state.skip_auto_sync)requestLeaderboard(true);
 };
+function announceSyncRejected(state){
+  const rejected=Array.isArray(state?.sync?.rejected)?state.sync.rejected:[];
+  const signature=rejected.join(',');
+  if(!signature||signature===leaderboardSyncRejected)return;
+  leaderboardSyncRejected=signature;
+  window.toast(t('leaderboard.sync_kept',{count:n(rejected.length)}));
+}
 window.receiveLeaderboardBackground=(requestId,state)=>{
   if(state===undefined){state=requestId;requestId=leaderboardBackgroundRequestId+1;}
+  announceSyncRejected(state);
   if(requestId<=leaderboardBackgroundRequestId||leaderboardBusy||(state.board?.period&&state.board.period!==leaderboardPeriod))return;
   leaderboardBackgroundRequestId=requestId;
   if(leaderboardPage>1)return;
@@ -408,9 +416,13 @@ window.receiveLeaderboardBackground=(requestId,state)=>{
   leaderboardState=incoming;renderLeaderboard();
 };
 function leaderboardErrorMessage(message){
-  const code=String(message||'').match(/leaderboard_server_([a-z_]+)/)?.[1];
-  const known=new Set(['invalid_invite','invalid_nickname','invalid_role','invalid_visibility','invalid_stats','stats_decreased','invalid_avatar','invalid_recovery_code','invalid_request','unauthorized','rate_limited']);
-  return code&&known.has(code)?t(`leaderboard.error.${code}`):message;
+  const text=String(message||'');
+  const code=text.match(/leaderboard_server_([a-z_]+)/)?.[1];
+  if(code){
+    const known=new Set(['invalid_invite','invalid_nickname','invalid_role','invalid_visibility','invalid_stats','stats_decreased','invalid_avatar','invalid_recovery_code','invalid_request','unauthorized','rate_limited']);
+    return known.has(code)?t(`leaderboard.error.${code}`):t('leaderboard.error.server');
+  }
+  return text.startsWith('http status: ')?t('leaderboard.error.server'):text;
 }
 window.receiveLeaderboardError=(requestId,message)=>{if(message===undefined){message=requestId;requestId=leaderboardRequestId;}if(requestId!==leaderboardRequestId)return;clearLeaderboardRequestTimer();leaderboardRenamePending=false;leaderboardRenameValue='';setLeaderboardBusy(false);renderLeaderboard();$('leaderboard-error').textContent=leaderboardErrorMessage(message);$('leaderboard-error').hidden=false;};
 window.receiveLeaderboardCancelled=requestId=>{if(requestId===undefined)requestId=leaderboardRequestId;if(requestId!==leaderboardRequestId)return;clearLeaderboardRequestTimer();setLeaderboardBusy(false);};

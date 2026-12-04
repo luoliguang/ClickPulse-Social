@@ -5,7 +5,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ADMIN_APP_JS, ADMIN_HTML, cookieValue, createAdminSession, generateInviteCode, verifyAdminSession, verifyPassword } from './admin';
 import { pool } from './db';
-import { activityRange, allowedUploadDates, assertInvite, assertRecoveryCode, assertWebp, defaultAvatar, generateRecoveryCodes, hashSecret, normalizeDays, normalizeNickname, normalizeRole, periodBounds } from './domain';
+import { MAX_DAILY_COUNT, activityRange, allowedUploadDates, assertInvite, assertRecoveryCode, assertWebp, defaultAvatar, generateRecoveryCodes, hashSecret, normalizeDays, normalizeNickname, normalizeRole, periodBounds, shanghaiDate } from './domain';
 
 const avatarRoot = process.env.AVATAR_ROOT || join(process.cwd(), 'avatars');
 const updateRoot = () => process.env.UPDATE_ROOT || join(process.cwd(), 'updates');
@@ -228,6 +228,185 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
     return { ok: true };
   });
 
+  app.get('/admin/api/members', {
+    schema: { querystring: { type: 'object', additionalProperties: false, properties: { query: { type: 'string', maxLength: 64 }, limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 } } } }
+  }, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
+    const { query = '', limit = 50 } = request.query as { query?: string; limit?: number };
+    const search = query.trim().replace(/[\\%_]/g, value => `\\${value}`);
+    const today = shanghaiDate(0);
+    const week = periodBounds('week');
+    const result = await pool.query(`SELECT m.id,m.nickname,m.role,m.activity_visible,m.created_at,
+      (SELECT COUNT(*)::int FROM leaderboard_devices d WHERE d.member_id=m.id) devices,
+      (SELECT MAX(d.last_seen_at) FROM leaderboard_devices d WHERE d.member_id=m.id) last_seen_at,
+      COALESCE(SUM(CASE WHEN s.day=$1 THEN s.keyboard ELSE 0 END),0)::text today_keyboard,
+      COALESCE(SUM(CASE WHEN s.day=$1 THEN s.mouse ELSE 0 END),0)::text today_mouse,
+      COALESCE(SUM(CASE WHEN s.day BETWEEN $2 AND $3 THEN s.keyboard ELSE 0 END),0)::text week_keyboard,
+      COALESCE(SUM(CASE WHEN s.day BETWEEN $2 AND $3 THEN s.mouse ELSE 0 END),0)::text week_mouse,
+      COUNT(s.day)::int stats_days
+      FROM leaderboard_members m LEFT JOIN leaderboard_daily_stats s ON s.member_id=m.id
+      WHERE ($4='' OR m.nickname ILIKE '%'||$4||'%')
+      GROUP BY m.id
+      ORDER BY COALESCE(MAX(s.updated_at),m.created_at) DESC
+      LIMIT $5`, [today, week.start, week.end, search, limit]);
+    return {
+      today,
+      week: { start: week.start, end: week.end },
+      members: result.rows.map(row => ({
+        id: row.id, nickname: row.nickname, role: row.role, activity_visible: row.activity_visible,
+        created_at: row.created_at, devices: Number(row.devices), last_seen_at: row.last_seen_at ?? null,
+        today_keyboard: Number(row.today_keyboard), today_mouse: Number(row.today_mouse),
+        week_keyboard: Number(row.week_keyboard), week_mouse: Number(row.week_mouse),
+        stats_days: Number(row.stats_days)
+      }))
+    };
+  });
+
+  app.get('/admin/api/members/:id', {
+    schema: {
+      params: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', pattern: '^[0-9a-f-]{36}$' } } },
+      querystring: { type: 'object', additionalProperties: false, properties: { days: { type: 'integer', minimum: 1, maximum: 90, default: 30 } } }
+    }
+  }, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
+    const { id } = request.params as { id: string };
+    const days = (request.query as { days?: number }).days ?? 30;
+    const member = await pool.query('SELECT id,nickname,role,activity_visible,created_at,updated_at,invitation_id,(avatar_file IS NOT NULL) has_avatar,COALESCE(cardinality(recovery_codes_hash),0)::int recovery_codes FROM leaderboard_members WHERE id=$1', [id]);
+    if (!member.rows[0]) return fail(reply, 404, 'not_found', 'Member not found');
+    const range = activityRange(days);
+    const stats = await pool.query('SELECT day::text AS day,keyboard,mouse,updated_at FROM leaderboard_daily_stats WHERE member_id=$1 AND day BETWEEN $2 AND $3 ORDER BY day DESC', [id, range.start, range.end]);
+    const devices = await pool.query('SELECT id,name,created_at,last_seen_at FROM leaderboard_devices WHERE member_id=$1 ORDER BY created_at ASC', [id]);
+    return {
+      member: member.rows[0],
+      start_day: range.start,
+      end_day: range.end,
+      days: stats.rows.map(row => ({ day: row.day, keyboard: Number(row.keyboard), mouse: Number(row.mouse), updated_at: row.updated_at })),
+      devices: devices.rows
+    };
+  });
+
+  app.put('/admin/api/members/:id/days/:date', {
+    schema: {
+      params: { type: 'object', additionalProperties: false, required: ['id', 'date'], properties: { id: { type: 'string', pattern: '^[0-9a-f-]{36}$' }, date: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } } },
+      body: { type: 'object', additionalProperties: false, required: ['keyboard', 'mouse'], properties: { keyboard: { type: 'integer', minimum: 0, maximum: MAX_DAILY_COUNT }, mouse: { type: 'integer', minimum: 0, maximum: MAX_DAILY_COUNT } } }
+    }
+  }, async (request, reply) => {
+    if (!sameOrigin(request)) return fail(reply, 403, 'invalid_origin', 'The request origin is not allowed');
+    if (!requireAdmin(request, reply)) return;
+    const { id, date } = request.params as { id: string; date: string };
+    const parsed = new Date(`${date}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return fail(reply, 400, 'invalid_date', 'Date is invalid');
+    const { keyboard, mouse } = request.body as { keyboard: number; mouse: number };
+    const member = await pool.query('SELECT id FROM leaderboard_members WHERE id=$1', [id]);
+    if (!member.rows[0]) return fail(reply, 404, 'not_found', 'Member not found');
+    await pool.query('INSERT INTO leaderboard_daily_stats(member_id,day,keyboard,mouse) VALUES($1,$2,$3,$4) ON CONFLICT(member_id,day) DO UPDATE SET keyboard=EXCLUDED.keyboard,mouse=EXCLUDED.mouse,updated_at=NOW()', [id, date, keyboard, mouse]);
+    boardCache.clear();
+    request.log.warn({ member_id: id, day: date, keyboard, mouse }, 'administrator rewrote a daily statistic');
+    return { ok: true, day: date, keyboard, mouse };
+  });
+
+  app.get('/admin/api/members/:id/merge-preview', {
+    schema: {
+      params: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', pattern: '^[0-9a-f-]{36}$' } } },
+      querystring: { type: 'object', additionalProperties: false, required: ['source_id'], properties: { source_id: { type: 'string', pattern: '^[0-9a-f-]{36}$' } } }
+    }
+  }, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
+    const { id } = request.params as { id: string };
+    const { source_id } = request.query as { source_id: string };
+    if (source_id === id) return fail(reply, 400, 'invalid_merge', 'A member cannot be merged into itself');
+    const members = await pool.query('SELECT id,nickname FROM leaderboard_members WHERE id=ANY($1)', [[id, source_id]]);
+    const target = members.rows.find(row => row.id === id);
+    const source = members.rows.find(row => row.id === source_id);
+    if (!target || !source) return fail(reply, 404, 'not_found', 'Member not found');
+    const range = activityRange(31);
+    const [targetDays, sourceDays, totals] = await Promise.all([
+      pool.query('SELECT day::text AS day,keyboard,mouse FROM leaderboard_daily_stats WHERE member_id=$1 AND day BETWEEN $2 AND $3', [id, range.start, range.end]),
+      pool.query('SELECT day::text AS day,keyboard,mouse FROM leaderboard_daily_stats WHERE member_id=$1', [source_id]),
+      pool.query('SELECT COUNT(*)::int AS days,COALESCE(SUM(keyboard),0)::text AS keyboard,COALESCE(SUM(mouse),0)::text AS mouse FROM leaderboard_daily_stats WHERE member_id=$1', [source_id])
+    ]);
+    const targetByDay = new Map(targetDays.rows.map(row => [row.day, row]));
+    const days = sourceDays.rows
+      .filter(row => row.day >= range.start && row.day <= range.end)
+      .sort((a, b) => String(b.day).localeCompare(String(a.day)))
+      .map(row => {
+        const other = targetByDay.get(row.day);
+        const keyboard = Number(row.keyboard), mouse = Number(row.mouse);
+        const targetKeyboard = Number(other?.keyboard ?? 0), targetMouse = Number(other?.mouse ?? 0);
+        return { day: row.day, source_keyboard: keyboard, source_mouse: mouse, target_keyboard: targetKeyboard, target_mouse: targetMouse, result_keyboard: Math.max(keyboard, targetKeyboard), result_mouse: Math.max(mouse, targetMouse), overlap: Boolean(other) };
+      });
+    return {
+      target: { id: target.id, nickname: target.nickname },
+      source: { id: source.id, nickname: source.nickname },
+      days,
+      source_totals: { days: Number(totals.rows[0].days), keyboard: Number(totals.rows[0].keyboard), mouse: Number(totals.rows[0].mouse) },
+      source_older_days: Math.max(0, Number(totals.rows[0].days) - days.length)
+    };
+  });
+
+  app.post('/admin/api/members/:id/merge', {
+    schema: {
+      params: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', pattern: '^[0-9a-f-]{36}$' } } },
+      body: { type: 'object', additionalProperties: false, required: ['source_id', 'confirm'], properties: { source_id: { type: 'string', pattern: '^[0-9a-f-]{36}$' }, confirm: { type: 'string', minLength: 1, maxLength: 96 } } }
+    }
+  }, async (request, reply) => {
+    if (!sameOrigin(request)) return fail(reply, 403, 'invalid_origin', 'The request origin is not allowed');
+    if (!requireAdmin(request, reply)) return;
+    const { id } = request.params as { id: string };
+    const { source_id, confirm } = request.body as { source_id: string; confirm: string };
+    if (source_id === id) return fail(reply, 400, 'invalid_merge', 'A member cannot be merged into itself');
+    const client = await pool.connect();
+    let avatarFile: string | null = null;
+    let mergedDays = 0;
+    try {
+      await client.query('BEGIN');
+      const found = await client.query('SELECT id,nickname,avatar_file,invitation_id FROM leaderboard_members WHERE id=ANY($1) FOR UPDATE', [[id, source_id]]);
+      const target = found.rows.find(row => row.id === id);
+      const source = found.rows.find(row => row.id === source_id);
+      if (!target || !source) { await client.query('ROLLBACK'); return fail(reply, 404, 'not_found', 'Member not found'); }
+      if (source.nickname !== confirm.trim()) { await client.query('ROLLBACK'); return fail(reply, 400, 'confirm_mismatch', 'Confirmation nickname does not match the source member'); }
+      const moved = await client.query('INSERT INTO leaderboard_daily_stats(member_id,day,keyboard,mouse) SELECT $1,day,keyboard,mouse FROM leaderboard_daily_stats WHERE member_id=$2 ON CONFLICT(member_id,day) DO UPDATE SET keyboard=GREATEST(leaderboard_daily_stats.keyboard,EXCLUDED.keyboard),mouse=GREATEST(leaderboard_daily_stats.mouse,EXCLUDED.mouse),updated_at=NOW()', [id, source_id]);
+      await client.query('DELETE FROM leaderboard_members WHERE id=$1', [source_id]);
+      if (source.invitation_id && source.invitation_id !== target.invitation_id) await client.query('UPDATE leaderboard_invitations SET uses=GREATEST(0,uses-1) WHERE id=$1', [source.invitation_id]);
+      await client.query('COMMIT');
+      avatarFile = source.avatar_file;
+      mergedDays = moved.rowCount ?? 0;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+    await removeAvatarFile(request, avatarFile, 'merge_member');
+    boardCache.clear();
+    request.log.warn({ target_member_id: id, source_member_id: source_id, days: mergedDays }, 'administrator merged two members');
+    return { ok: true, merged_days: mergedDays };
+  });
+
+  app.post('/admin/api/members/:id/recovery-codes', {
+    schema: { params: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', pattern: '^[0-9a-f-]{36}$' } } } }
+  }, async (request, reply) => {
+    if (!sameOrigin(request)) return fail(reply, 403, 'invalid_origin', 'The request origin is not allowed');
+    if (!requireAdmin(request, reply)) return;
+    const { id } = request.params as { id: string };
+    if (limiter.isLimited(`admin-recovery:${id}`, 20, 60 * 60_000)) return fail(reply, 429, 'rate_limited', 'Recovery codes are being regenerated too frequently');
+    const codes = generateRecoveryCodes();
+    const result = await pool.query('UPDATE leaderboard_members SET recovery_codes_hash=$1,updated_at=NOW() WHERE id=$2 RETURNING id', [codes.map(hashSecret), id]);
+    if (!result.rows[0]) return fail(reply, 404, 'not_found', 'Member not found');
+    request.log.warn({ member_id: id }, 'administrator reissued recovery codes');
+    return { recovery_codes: codes };
+  });
+
+  app.delete('/admin/api/members/:id/devices/:deviceId', {
+    schema: { params: { type: 'object', additionalProperties: false, required: ['id', 'deviceId'], properties: { id: { type: 'string', pattern: '^[0-9a-f-]{36}$' }, deviceId: { type: 'string', minLength: 1, maxLength: 64 } } } }
+  }, async (request, reply) => {
+    if (!sameOrigin(request)) return fail(reply, 403, 'invalid_origin', 'The request origin is not allowed');
+    if (!requireAdmin(request, reply)) return;
+    const { id, deviceId } = request.params as { id: string; deviceId: string };
+    const result = await pool.query('DELETE FROM leaderboard_devices WHERE id=$1 AND member_id=$2 RETURNING id', [deviceId, id]);
+    if (!result.rows[0]) return fail(reply, 404, 'not_found', 'Device not found');
+    request.log.warn({ member_id: id, device_id: deviceId }, 'administrator revoked a device');
+    return { ok: true };
+  });
+
   app.post('/api/v1/join', {
     schema: { body: { type: 'object', additionalProperties: false, required: ['invite_code', 'nickname'], properties: { invite_code: { type: 'string', minLength: 6, maxLength: 64 }, nickname: { type: 'string', minLength: 1, maxLength: 96 }, role: { type: 'string', minLength: 1, maxLength: 32 } } } }
   }, async (request, reply) => {
@@ -361,20 +540,22 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
     if (limiter.isLimited(`stats:${member.id}`, 30, 10 * 60_000)) return fail(reply, 429, 'rate_limited', 'Statistics are syncing too frequently');
     try {
       const days = normalizeDays((request.body as { days: unknown }).days, allowedUploadDates());
+      const rejected: string[] = [];
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
         for (const day of days) {
           const updated = await client.query('INSERT INTO leaderboard_daily_stats(member_id,day,keyboard,mouse) VALUES($1,$2,$3,$4) ON CONFLICT(member_id,day) DO UPDATE SET keyboard=EXCLUDED.keyboard,mouse=EXCLUDED.mouse,updated_at=NOW() WHERE EXCLUDED.keyboard>=leaderboard_daily_stats.keyboard AND EXCLUDED.mouse>=leaderboard_daily_stats.mouse RETURNING member_id', [member.id, day.date, day.keyboard, day.mouse]);
-          if (updated.rowCount !== 1) {
-            await client.query('ROLLBACK');
-            return fail(reply, 409, 'stats_decreased', 'Daily statistics cannot decrease');
-          }
+          // A stored day may already hold a higher total (for example after a time-zone
+          // change re-bucketed local days). Keep that day and upload the rest instead of
+          // failing the whole batch, which used to block every later sync.
+          if (updated.rowCount !== 1) rejected.push(day.date);
         }
         await client.query('COMMIT');
       } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
       boardCache.clear();
-      return { ok: true, synced: days.length };
+      if (rejected.length) request.log.warn({ member_id: member.id, rejected }, 'daily statistics were not decreased');
+      return { ok: true, synced: days.length - rejected.length, rejected };
     } catch (error: any) {
       if (error?.message === 'invalid_stats') return fail(reply, 400, 'invalid_stats', 'Statistics payload is invalid');
       throw error;

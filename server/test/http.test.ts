@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildApp } from '../src/app';
-import { hashSecret } from '../src/domain';
+import { hashSecret, shanghaiDate } from '../src/domain';
 import { pool } from '../src/db';
 
 test('health reports the running deployment revision after checking the database', async () => {
@@ -341,5 +341,48 @@ test('POST /recover validates recovery codes, creates a new device token, and re
   } finally {
     (pool as any).connect = originalConnect;
     (pool as any).query = originalQuery;
+  }
+});
+
+test('stats keep a stored higher day and still sync the rest of the batch', async () => {
+  const originalQuery = pool.query.bind(pool);
+  const originalConnect = (pool as any).connect;
+  const executed: string[] = [];
+  try {
+    (pool as any).query = async (sql: string) => {
+      if (sql.includes('UPDATE leaderboard_devices SET last_seen_at')) return { rows: [{ id: 'member-1', nickname: 'Luo', avatar_file: null, role: 'other', activity_visible: false, device_id: 'dev-1', device_name: 'windows' }] };
+      throw new Error(`unexpected query ${sql}`);
+    };
+    (pool as any).connect = async () => ({
+      query: async (sql: string, values: unknown[] = []) => {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') { executed.push(sql); return { rows: [] }; }
+        if (sql.startsWith('INSERT INTO leaderboard_daily_stats')) {
+          executed.push(`day:${values[1]}`);
+          const accepted = values[2] > 0;
+          return { rows: accepted ? [{ member_id: 'member-1' }] : [], rowCount: accepted ? 1 : 0 };
+        }
+        throw new Error(`unexpected statement ${sql}`);
+      },
+      release: () => {}
+    });
+    const app = buildApp();
+    const today = shanghaiDate(0), yesterday = shanghaiDate(-1);
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/stats',
+      headers: { authorization: 'Bearer membership-token' },
+      payload: { days: [{ date: today, keyboard: 500, mouse: 200 }, { date: yesterday, keyboard: 0, mouse: 0 }] }
+    });
+    assert.equal(response.statusCode, 200);
+    const body = response.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.synced, 1);
+    assert.deepEqual(body.rejected, [yesterday]);
+    assert.deepEqual(executed, ['BEGIN', `day:${today}`, `day:${yesterday}`, 'COMMIT']);
+    assert.equal(executed.includes('ROLLBACK'), false);
+    await app.close();
+  } finally {
+    (pool as any).query = originalQuery;
+    (pool as any).connect = originalConnect;
   }
 });
