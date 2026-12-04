@@ -114,7 +114,7 @@ $('generate-form').addEventListener('submit',async event=>{event.preventDefault(
 $('logout').addEventListener('click',async()=>{try{await api('/admin/api/session',{method:'DELETE'});}finally{showLogin();}});
 const formatCount=value=>new Intl.NumberFormat('zh-CN').format(value);
 const formatFull=value=>value?new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)):'—';
-let members=[],detailData=null,mergeSource=null;
+let members=[],detailData=null,mergeSource=null,mergeSourceName='';
 function showView(name){
   const isMembers=name==='members';
   $('invitations-view').hidden=isMembers;$('members-view').hidden=!isMembers;
@@ -157,7 +157,7 @@ async function openMember(id){
     $('member-detail').scrollIntoView({block:'start',behavior:'smooth'});
   }catch(error){if(error.status===401)showLogin();else message(error.message,true);}
 }
-function closeDetail(){$('member-detail').hidden=true;detailData=null;}
+function closeDetail(){$('member-detail').hidden=true;detailData=null;$('detail-code-list').replaceChildren();$('detail-codes-out').hidden=true;}
 function renderDetail(){
   const member=detailData.member,data=detailData;
   closeMerge();
@@ -207,7 +207,7 @@ async function saveDay(date,keyboard,mouse,button){
   button.disabled=true;
   try{
     await api('/admin/api/members/'+encodeURIComponent(detailData.member.id)+'/days/'+date,{method:'PUT',body:JSON.stringify({keyboard:keyboardValue,mouse:mouseValue})});
-    message(date+' 已保存。');await refreshDetail();await loadMembers();
+    message(detailData.member.nickname+' · '+date+' 已保存，排行榜已更新。');await refreshDetail();await loadMembers();
   }catch(error){message(error.message,true);}
   finally{button.disabled=false;}
 }
@@ -225,9 +225,15 @@ async function refreshDetail(){
   catch(error){message(error.message,true);}
 }
 $('detail-close').addEventListener('click',closeDetail);
+const recoveryLabel='重新生成恢复码';
 $('detail-codes').addEventListener('click',async event=>{
   const button=event.currentTarget,id=detailData.member.id;
-  button.disabled=true;
+  if(button.dataset.armed!=='1'){
+    button.dataset.armed='1';button.textContent='确认：旧码将全部失效';
+    setTimeout(()=>{if(button.dataset.armed==='1'){button.dataset.armed='';button.textContent=recoveryLabel;}},4000);
+    return;
+  }
+  button.dataset.armed='';button.textContent=recoveryLabel;button.disabled=true;
   try{
     const data=await api('/admin/api/members/'+encodeURIComponent(id)+'/recovery-codes',{method:'POST'});
     renderCodeRows($('detail-code-list'),data.recovery_codes);$('detail-codes-out').hidden=false;
@@ -235,7 +241,8 @@ $('detail-codes').addEventListener('click',async event=>{
   }catch(error){message(error.message,true);}
   finally{button.disabled=false;}
 });
-function closeMerge(){$('merge-preview-wrap').hidden=true;$('merge-note').hidden=true;$('merge-confirm').value='';$('merge-run').disabled=true;mergeSource=null;}
+function dayCell(label,keyboard,mouse){const cell=document.createElement('td');cell.dataset.label=label;const total=document.createElement('span');total.textContent=formatCount(keyboard+mouse);const split=document.createElement('span');split.className='merge-split';split.textContent='键 '+formatCount(keyboard)+' · 鼠 '+formatCount(mouse);cell.append(total,split);return cell;}
+function closeMerge(){$('merge-preview-wrap').hidden=true;$('merge-note').hidden=true;$('merge-confirm').value='';$('merge-run').disabled=true;$('merge-run').textContent='执行合并并删除对方账号';$('merge-title').textContent='合并账号';mergeSource=null;mergeSourceName='';}
 $('merge-cancel').addEventListener('click',closeMerge);
 $('merge-preview-button').addEventListener('click',async event=>{
   const button=event.currentTarget,source=$('merge-source').value;
@@ -243,14 +250,17 @@ $('merge-preview-button').addEventListener('click',async event=>{
   button.disabled=true;
   try{
     const data=await api('/admin/api/members/'+encodeURIComponent(detailData.member.id)+'/merge-preview?source_id='+encodeURIComponent(source));
-    mergeSource=data.source.id;
+    mergeSource=data.source.id;mergeSourceName=data.source.nickname;
+    $('merge-title').textContent='把「'+data.source.nickname+'」并入「'+detailData.member.nickname+'」';
+    $('merge-run').textContent='合并并删除「'+data.source.nickname+'」';
     const body=$('merge-preview-body');body.replaceChildren();
     for(const day of data.days){
       const row=document.createElement('tr');
       const date=document.createElement('td');date.dataset.label='日期';date.textContent=day.day;
-      const from=document.createElement('td');from.dataset.label='对方';from.textContent=formatCount(day.source_keyboard+day.source_mouse);
-      const to=document.createElement('td');to.dataset.label='当前';to.textContent=formatCount(day.target_keyboard+day.target_mouse);
-      const result=document.createElement('td');result.dataset.label='合并后';result.textContent=formatCount(day.result_keyboard+day.result_mouse);
+      if(day.overlap){const flag=document.createElement('span');flag.className='merge-flag';flag.textContent='重叠';date.append(flag);}
+      const from=dayCell('对方',day.source_keyboard,day.source_mouse);
+      const to=dayCell('当前',day.target_keyboard,day.target_mouse);
+      const result=dayCell('合并后',day.result_keyboard,day.result_mouse);
       row.append(date,from,to,result);body.append(row);
     }
     $('merge-preview-wrap').hidden=false;
@@ -266,11 +276,12 @@ $('merge-run').addEventListener('click',async event=>{
   if(!mergeSource||mergeSource!==source){message('请先预览当前选中账号的合并结果',true);return;}
   if(!typed){message('请输入对方昵称以确认合并',true);return;}
   button.disabled=true;
+  const targetName=detailData.member.nickname,sourceName=mergeSourceName||'对方';
   try{
     const data=await api('/admin/api/members/'+encodeURIComponent(detailData.member.id)+'/merge',{method:'POST',body:JSON.stringify({source_id:source,confirm:typed})});
-    message('已合并 '+data.merged_days+' 天的记录，对方账号已删除。');
+    message('已把「'+sourceName+'」并入「'+targetName+'」，合并 '+data.merged_days+' 天记录，被并入的成员已删除。');
     await loadMembers();await refreshDetail();
-  }catch(error){message(error.message,true);button.disabled=false;}
+  }catch(error){message(error.message,true);button.disabled=false;mergeSource=null;$('merge-preview-wrap').hidden=true;$('merge-note').hidden=true;}
 });
 load();`;
 
@@ -281,7 +292,7 @@ export const ADMIN_HTML = `<!doctype html>
 @media(max-width:760px){.shell{width:min(100% - 20px,620px);margin:10px auto 30px}.masthead{min-height:122px;padding:23px 20px;border-radius:17px}.masthead:after{display:none}.brand h1{font-size:21px}.summary{margin:0 10px}.summary div{padding:14px 12px}.summary strong{font-size:19px}.workspace{grid-template-columns:1fr;margin-top:14px}.generator,.ledger{padding:19px}.table-wrap{border:0;overflow:visible}table,tbody{display:block}thead{display:none}tr{display:grid;grid-template-columns:1fr 1fr 1fr;gap:11px 14px;padding:14px 0;border-top:1px solid var(--line)}tr:first-child{border-top:0}td{display:grid;gap:4px;padding:0;border:0;white-space:normal}td:before{content:attr(data-label);font-size:10px;color:#8a97a7}.row-action{text-align:left;align-content:end}.status{width:max-content}.masthead .logout{padding:8px 10px}}
 @media(max-width:430px){.summary span{font-size:10px}.workspace{gap:12px}.masthead .brand-mark{display:none}.ledger{padding-left:15px;padding-right:15px}.modal-actions{display:grid;grid-template-columns:1fr 1fr}.modal-actions button{width:100%}}
 @media(prefers-reduced-motion:reduce){button{transition:none!important}}
-.view-tabs{display:flex;gap:6px;margin:18px 22px 0}.view-tab{border:1px solid var(--line);background:#fff;color:#4f6177;border-radius:9px;padding:8px 14px;font-size:13px;font-weight:600}.view-tab[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}.members,.detail{padding:24px}.members{margin-top:18px}.detail{margin-top:18px}.member-search{display:flex;gap:8px}.member-search input{height:38px;padding:0 12px;border:1px solid #ccd7e5;border-radius:9px;background:#fdfefe;color:#17253a;min-width:190px}.member-id{font:11px/1.6 "Cascadia Mono",Consolas,monospace;color:#8a97a7}.detail h3{margin:24px 0 0;font-size:14px}.detail-head{align-self:start}.detail-meta{margin:7px 0 0;color:var(--muted);font-size:12px;line-height:1.7;overflow-wrap:anywhere}.detail-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:15px}.detail-actions button{min-height:38px;padding:8px 13px;border:0;border-radius:8px;font-size:12px;font-weight:650}.day-input{width:108px;height:34px;padding:0 9px;border:1px solid #ccd7e5;border-radius:8px;background:#fdfefe;color:#17253a;font-variant-numeric:tabular-nums}.hint{margin:10px 0 0;color:var(--muted);font-size:12px;line-height:1.6}.merge-box{margin-top:24px;padding:20px;border:1px solid var(--line);border-radius:12px;background:#f9fbfe}.merge-box h3{margin:0}.field select{width:100%;height:43px;padding:0 10px;border:1px solid #ccd7e5;border-radius:9px;background:#fdfefe;color:#17253a}.field+.field{margin-top:15px}.merge-warn{color:#a56113;font-weight:600}
+.view-tabs{display:flex;gap:6px;margin:18px 22px 0}.view-tab{border:1px solid var(--line);background:#fff;color:#4f6177;border-radius:9px;padding:8px 14px;font-size:13px;font-weight:600}.view-tab[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}.members,.detail{padding:24px}.members{margin-top:18px}.detail{margin-top:18px}.member-search{display:flex;gap:8px}.member-search input{height:38px;padding:0 12px;border:1px solid #ccd7e5;border-radius:9px;background:#fdfefe;color:#17253a;min-width:190px}.member-id{font:11px/1.6 "Cascadia Mono",Consolas,monospace;color:#8a97a7}.detail h3{margin:24px 0 0;font-size:14px}.detail-head{align-self:start}.detail-meta{margin:7px 0 0;color:var(--muted);font-size:12px;line-height:1.7;overflow-wrap:anywhere}.detail-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:15px}.detail-actions button{min-height:38px;padding:8px 13px;border:0;border-radius:8px;font-size:12px;font-weight:650}.day-input{width:108px;height:34px;padding:0 9px;border:1px solid #ccd7e5;border-radius:8px;background:#fdfefe;color:#17253a;font-variant-numeric:tabular-nums}.hint{margin:10px 0 0;color:var(--muted);font-size:12px;line-height:1.6}.merge-box{margin-top:24px;padding:20px;border:1px solid var(--line);border-radius:12px;background:#f9fbfe}.merge-box h3{margin:0}.field select{width:100%;height:43px;padding:0 10px;border:1px solid #ccd7e5;border-radius:9px;background:#fdfefe;color:#17253a}.field+.field{margin-top:15px}.merge-warn{color:#a56113;font-weight:600}.merge-flag{margin-left:6px;padding:1px 6px;border-radius:999px;background:#fff3dc;color:#99620d;font-size:10px;font-weight:650}.merge-split{display:block;margin-top:3px;color:#8a97a7;font-size:10px}
 @media(max-width:760px){.view-tabs{margin:14px 10px 0}.members,.detail{padding:19px}.member-search input{min-width:0;flex:1}.detail-actions button{flex:1;min-width:120px}.merge-box{padding:15px}}
 </style></head>
 <body><main class="shell"><section id="login" class="login" hidden><div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></span><div><h1>ClickPulse</h1><p>邀请码管理</p></div></div><form id="login-form" class="login-form"><label class="field">管理员密码<input id="password" type="password" autocomplete="current-password" required maxlength="256"></label><button id="login-button" class="primary">进入管理台</button></form></section><p id="message" class="message" role="status" hidden></p>
@@ -291,6 +302,6 @@ export const ADMIN_HTML = `<!doctype html>
 <div id="invitations-view"><div class="workspace"><section class="panel generator"><div class="panel-heading"><div><h2>生成邀请码</h2><p>按使用人数和有效期创建加入凭证。</p></div></div><form id="generate-form" class="generate-form"><label class="field">可加入人数<input id="max-uses" type="number" min="1" max="1000" value="1" required><small>成员退出后会自动释放名额</small></label><label class="field">有效天数<input id="valid-days" type="number" min="1" max="3650" value="30" required></label><label class="field">生成数量<input id="count" type="number" min="1" max="20" value="1" required></label><button id="generate-button" class="primary">生成邀请码</button></form><div id="generated" class="generated" hidden><div class="generated-head"><strong>新邀请码</strong><span>仅本次显示</span></div><div id="code-list" class="code-list"></div><button id="copy-all" type="button" class="copy-all">复制全部</button></div></section>
 <section class="panel ledger"><div class="panel-heading"><div><h2>邀请码台账</h2><p>“当前加入”是正在占用名额的成员数。</p></div></div><div class="table-wrap"><table><thead><tr><th>创建时间</th><th>当前加入 / 容量</th><th>剩余</th><th>有效至</th><th>状态</th><th></th></tr></thead><tbody id="invitation-list"></tbody></table><div id="empty" class="empty" hidden>还没有邀请码，先从左侧生成一个。</div></div></section></div></div>
 <div id="members-view" hidden><section class="panel members"><div class="panel-heading"><div><h2>成员数据</h2><p>按最近同步时间排序。修复数据前先确认成员 ID，避免改错账号。</p></div><form id="member-search" class="member-search"><input id="member-query" type="search" maxlength="64" placeholder="搜索昵称" aria-label="搜索昵称"><button class="quiet-button" type="submit">搜索</button></form></div><div class="table-wrap"><table><thead><tr><th>昵称</th><th>今日</th><th>本周</th><th>设备</th><th>最后同步</th><th></th></tr></thead><tbody id="member-list"></tbody></table><div id="member-empty" class="empty" hidden>没有匹配的成员。</div></div></section>
-<section id="member-detail" class="panel detail" hidden><div class="panel-heading"><div class="detail-head"><h2 id="detail-name">成员</h2><p id="detail-meta" class="detail-meta"></p></div><button id="detail-close" class="quiet-button" type="button">关闭</button></div><div class="detail-actions"><button id="detail-codes" class="quiet-button" type="button">重新生成恢复码</button></div><div id="detail-codes-out" class="generated" hidden><div class="generated-head"><strong>新恢复码</strong><span>仅本次显示</span></div><div id="detail-code-list" class="code-list"></div></div><h3>每日数据（近 <span id="detail-days-count">30</span> 天，可直接改数值）</h3><div class="table-wrap"><table><thead><tr><th>日期</th><th>键盘</th><th>鼠标</th><th>更新于</th><th></th></tr></thead><tbody id="detail-days"></tbody></table></div><h3>设备</h3><div class="table-wrap"><table><thead><tr><th>设备</th><th>首次登录</th><th>最近使用</th><th></th></tr></thead><tbody id="detail-devices"></tbody></table></div><div id="merge-box" class="merge-box" hidden><h3>合并账号</h3><p class="hint">把另一个账号的每日记录并入当前成员：同一天取较大值，另一个账号随后删除，设备与统计一并移除。请在对方设备上重新用恢复码登录前先确认已准备好新恢复码。</p><label class="field">要并入的账号<select id="merge-source"></select></label><div class="detail-actions"><button id="merge-preview-button" class="quiet-button" type="button">预览合并结果</button></div><div id="merge-preview-wrap" class="table-wrap" hidden><table><thead><tr><th>日期</th><th>对方</th><th>当前</th><th>合并后</th></tr></thead><tbody id="merge-preview-body"></tbody></table></div><p id="merge-note" class="hint" hidden></p><label class="field">输入对方昵称以确认<input id="merge-confirm" type="text" maxlength="96" autocomplete="off"></label><div class="detail-actions"><button id="merge-run" class="destructive" type="button" disabled>执行合并并删除对方账号</button><button id="merge-cancel" class="secondary" type="button">取消</button></div></div></section></div></section></main>
+<section id="member-detail" class="panel detail" hidden><div class="panel-heading"><div class="detail-head"><h2 id="detail-name">成员</h2><p id="detail-meta" class="detail-meta"></p></div><button id="detail-close" class="quiet-button" type="button">关闭</button></div><div class="detail-actions"><button id="detail-codes" class="quiet-button" type="button">重新生成恢复码</button></div><div id="detail-codes-out" class="generated" hidden><div class="generated-head"><strong>新恢复码</strong><span>仅本次显示</span></div><div id="detail-code-list" class="code-list"></div></div><h3>每日数据（近 <span id="detail-days-count">30</span> 天）</h3><p class="hint">保存后立即影响公开排行榜，且无法撤销。数值是当天的按键/点击次数，取 0 到 5000000 的整数。</p><div class="table-wrap"><table><thead><tr><th>日期</th><th>键盘</th><th>鼠标</th><th>更新于</th><th></th></tr></thead><tbody id="detail-days"></tbody></table></div><h3>设备</h3><div class="table-wrap"><table><thead><tr><th>设备</th><th>首次登录</th><th>最近使用</th><th></th></tr></thead><tbody id="detail-devices"></tbody></table></div><div id="merge-box" class="merge-box" hidden><h3 id="merge-title">合并账号</h3><p class="hint">把另一个成员并入当前成员：同一天取较大值，被并入的成员随后删除，它的设备记录会一并移除，用掉的名额会退回。此操作不可撤销。</p><p class="hint">被并入的成员会在所有设备上退出登录，需要用当前成员的恢复码重新登录；如果暂时没有可用的恢复码，先点上方「重新生成恢复码」。</p><label class="field">要并入的账号<select id="merge-source"></select></label><div class="detail-actions"><button id="merge-preview-button" class="quiet-button" type="button">预览合并结果</button></div><div id="merge-preview-wrap" class="table-wrap" hidden><table><thead><tr><th>日期</th><th>对方</th><th>当前</th><th>合并后</th></tr></thead><tbody id="merge-preview-body"></tbody></table></div><p id="merge-note" class="hint" hidden></p><label class="field">输入对方昵称以确认<input id="merge-confirm" type="text" maxlength="96" autocomplete="off"></label><div class="detail-actions"><button id="merge-run" class="destructive" type="button" disabled>执行合并并删除对方账号</button><button id="merge-cancel" class="secondary" type="button">取消</button></div></div></section></div></section></main>
 <div id="revoke-dialog" class="modal" hidden><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="revoke-title" aria-describedby="revoke-description"><div class="modal-top"><h2 id="revoke-title">停用邀请码？</h2><button id="revoke-close" class="icon-button" aria-label="关闭">×</button></div><p id="revoke-description">停用后将不能再使用剩余名额，已经加入的成员不会受到影响。</p><div class="modal-actions"><button id="revoke-cancel" class="secondary">取消</button><button id="revoke-confirm" class="destructive">确认停用</button></div></section></div>
 <script src="/admin/app.js" defer></script></body></html>`;
