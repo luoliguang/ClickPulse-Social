@@ -11,6 +11,14 @@ npm run typecheck
 npm run build
 ```
 
+## Admin console UI
+
+The console uses a neutral navigation rail with 14 px labels and 42 px targets. Blue identifies the current section through the icon and a short indicator. Keep sign-out visually secondary. At narrow widths, the same navigation moves above the content with the indicator beneath the current section.
+
+Group related metrics in one strip with internal dividers, as in the overview and member details. Use surface changes for nested groups and keep keyboard blue and mouse cyan consistent across themes. Reserve danger color for warnings and confirmation actions. Give the cancel action initial focus in the invitation revocation dialog.
+
+Keep native selects and enhance the open picker with `appearance: base-select` where supported. Verify the actual expanded menu in light and dark mode, including keyboard selection and Escape. Browsers without support use their platform picker. Verify navigation and focus at desktop and phone widths, and check reduced-motion mode whenever changing interaction feedback.
+
 ## Production layout
 
 - API root: `/www/wwwroot/clickpulse-api`
