@@ -202,10 +202,29 @@ test('admin merge takes the larger day, deletes the duplicate, and refuses a nic
     const merged = await app.inject({ method: 'POST', url: `/admin/api/members/${target.id}/merge`, headers: env.headers, payload: { source_id: source.id, confirm: 'Luo-old' } });
     assert.equal(merged.statusCode, 200);
     assert.equal(merged.json().merged_days, 2);
-    assert.deepEqual(executed.filter(step => step !== 'BEGIN' && step !== 'COMMIT'), ['SELECT id,nickname,avatar_file,invitation_id FROM leaderboard_members WHERE id=ANY($1) FOR UPDATE', 'MOVE', 'DELETE FROM leaderboard_members WHERE id=$1', 'UPDATE leaderboard_invitations SET uses=GREATEST(0,uses-1) WHERE id=$1']);
+    assert.deepEqual(executed.filter(step => step !== 'BEGIN' && step !== 'COMMIT'), ['SELECT id,nickname,avatar_file,invitation_id FROM leaderboard_members WHERE id=ANY($1) ORDER BY id FOR UPDATE', 'MOVE', 'DELETE FROM leaderboard_members WHERE id=$1', 'UPDATE leaderboard_invitations SET uses=GREATEST(0,uses-1) WHERE id=$1']);
     const crossOrigin = await app.inject({ method: 'POST', url: `/admin/api/members/${target.id}/merge`, headers: { cookie: env.headers.cookie, origin: 'https://evil.example' }, payload: { source_id: source.id, confirm: 'Luo-old' } });
     assert.equal(crossOrigin.statusCode, 403);
     await app.close();
+
+    const shared = { ...source, invitation_id: 'inv-target' };
+    const released: unknown[] = [];
+    (pool as any).connect = async () => ({
+      query: async (sql: string, values: unknown[] = []) => {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
+        if (sql.includes('FOR UPDATE')) return { rows: [target, shared] };
+        if (sql.startsWith('INSERT INTO leaderboard_daily_stats')) return { rows: [], rowCount: 1 };
+        if (sql.startsWith('DELETE FROM leaderboard_members')) return { rows: [], rowCount: 1 };
+        if (sql.startsWith('UPDATE leaderboard_invitations')) { released.push(...values); return { rows: [] }; }
+        throw new Error(`unexpected statement ${sql}`);
+      },
+      release: () => {}
+    });
+    const sharedApp = buildApp({ removeFile: async () => {} });
+    const sharedMerge = await sharedApp.inject({ method: 'POST', url: `/admin/api/members/${target.id}/merge`, headers: env.headers, payload: { source_id: source.id, confirm: 'Luo-old' } });
+    assert.equal(sharedMerge.statusCode, 200);
+    assert.deepEqual(released, ['inv-target']);
+    await sharedApp.close();
   } finally {
     (pool as any).query = originalQuery;
     (pool as any).connect = originalConnect;

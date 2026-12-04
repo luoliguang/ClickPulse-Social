@@ -360,14 +360,14 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
     let mergedDays = 0;
     try {
       await client.query('BEGIN');
-      const found = await client.query('SELECT id,nickname,avatar_file,invitation_id FROM leaderboard_members WHERE id=ANY($1) FOR UPDATE', [[id, source_id]]);
+      const found = await client.query('SELECT id,nickname,avatar_file,invitation_id FROM leaderboard_members WHERE id=ANY($1) ORDER BY id FOR UPDATE', [[id, source_id]]);
       const target = found.rows.find(row => row.id === id);
       const source = found.rows.find(row => row.id === source_id);
       if (!target || !source) { await client.query('ROLLBACK'); return fail(reply, 404, 'not_found', 'Member not found'); }
       if (source.nickname !== confirm.trim()) { await client.query('ROLLBACK'); return fail(reply, 400, 'confirm_mismatch', 'Confirmation nickname does not match the source member'); }
       const moved = await client.query('INSERT INTO leaderboard_daily_stats(member_id,day,keyboard,mouse) SELECT $1,day,keyboard,mouse FROM leaderboard_daily_stats WHERE member_id=$2 ON CONFLICT(member_id,day) DO UPDATE SET keyboard=GREATEST(leaderboard_daily_stats.keyboard,EXCLUDED.keyboard),mouse=GREATEST(leaderboard_daily_stats.mouse,EXCLUDED.mouse),updated_at=NOW()', [id, source_id]);
       await client.query('DELETE FROM leaderboard_members WHERE id=$1', [source_id]);
-      if (source.invitation_id && source.invitation_id !== target.invitation_id) await client.query('UPDATE leaderboard_invitations SET uses=GREATEST(0,uses-1) WHERE id=$1', [source.invitation_id]);
+      if (source.invitation_id) await client.query('UPDATE leaderboard_invitations SET uses=GREATEST(0,uses-1) WHERE id=$1', [source.invitation_id]);
       await client.query('COMMIT');
       avatarFile = source.avatar_file;
       mergedDays = moved.rowCount ?? 0;

@@ -358,7 +358,7 @@ test('stats keep a stored higher day and still sync the rest of the batch', asyn
         if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') { executed.push(sql); return { rows: [] }; }
         if (sql.startsWith('INSERT INTO leaderboard_daily_stats')) {
           executed.push(`day:${values[1]}`);
-          const accepted = values[2] > 0;
+          const accepted = Number(values[2]) > 0;
           return { rows: accepted ? [{ member_id: 'member-1' }] : [], rowCount: accepted ? 1 : 0 };
         }
         throw new Error(`unexpected statement ${sql}`);
