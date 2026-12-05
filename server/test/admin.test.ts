@@ -147,8 +147,10 @@ test('admin overview sums daily totals and fills missing days', async () => {
   const yesterday = shanghaiDate(-1);
   try {
     (pool as any).query = async (sql: string) => {
+      if (sql.includes('::int recorded')) return { rows: [{ day: today, recorded: 3, keyboard: '120', mouse: '80' }, { day: yesterday, recorded: 2, keyboard: '240', mouse: '160' }] };
       if (sql.includes('COUNT(DISTINCT s.member_id)')) return { rows: [{ members: 4, active_today: 3 }] };
       if (sql.includes('all_keyboard')) return { rows: [{ all_keyboard: '5000', all_mouse: '4000', today_keyboard: '120', today_mouse: '80', week_keyboard: '900', week_mouse: '600' }] };
+      if (sql.includes('generate_series')) return { rows: [{ day: yesterday, members: 4 }, { day: today, members: 4 }] };
       if (sql.includes('GROUP BY day')) return { rows: [{ day: today, keyboard: '120', mouse: '80' }, { day: yesterday, keyboard: '240', mouse: '160' }] };
       if (sql.includes('FROM leaderboard_invitations')) return { rows: [{ active: 2, remaining_slots: '7' }] };
       throw new Error('unexpected query ' + sql);
@@ -168,6 +170,14 @@ test('admin overview sums daily totals and fills missing days', async () => {
     assert.equal(body.days[6].keyboard, 120);
     assert.equal(body.days[5].day, yesterday);
     assert.equal(body.days[0].keyboard, 0);
+    assert.equal(body.sync_days.length, 7);
+    assert.equal(body.sync_days[6].day, today);
+    assert.equal(body.sync_days[6].recorded, 3);
+    assert.equal(body.sync_days[6].members, 4);
+    assert.equal(body.sync_days[5].recorded, 2);
+    // Days the coverage query did not return fall back to zero rather than NaN.
+    assert.equal(body.sync_days[0].members, 0);
+    assert.equal(body.sync_days[0].recorded, 0);
     await app.close();
   } finally {
     (pool as any).query = originalQuery;
@@ -180,10 +190,16 @@ test('admin overview accepts a date range and keeps the upload strip at 7 days',
   const originalQuery = pool.query.bind(pool);
   const today = shanghaiDate(0);
   const dayRanges: unknown[][] = [];
+  const syncValues: unknown[][] = [];
+  const syncSql: string[] = [];
+  const coverageSql: string[] = [];
+  const coverageValues: unknown[][] = [];
   try {
     (pool as any).query = async (sql: string, values: unknown[] = []) => {
+      if (sql.includes('::int recorded')) { syncValues.push(values); syncSql.push(sql); return { rows: [{ day: today, recorded: 2, keyboard: '10', mouse: '5' }] }; }
       if (sql.includes('COUNT(DISTINCT s.member_id)')) return { rows: [{ members: 4, active_today: 3 }] };
       if (sql.includes('all_keyboard')) return { rows: [{ all_keyboard: '0', all_mouse: '0', today_keyboard: '0', today_mouse: '0', week_keyboard: '0', week_mouse: '0' }] };
+      if (sql.includes('generate_series')) { coverageSql.push(sql); coverageValues.push(values); return { rows: [{ day: today, members: 3 }] }; }
       if (sql.includes('GROUP BY day')) { dayRanges.push(values); return { rows: [] }; }
       if (sql.includes('FROM leaderboard_invitations')) return { rows: [{ active: 0, remaining_slots: '0' }] };
       throw new Error('unexpected query ' + sql);
@@ -194,16 +210,96 @@ test('admin overview accepts a date range and keeps the upload strip at 7 days',
     assert.equal(fourteen.json().days.length, 14);
     assert.equal(fourteen.json().sync_days.length, 7);
     assert.equal(fourteen.json().sync_days[6].day, today);
+    assert.equal(fourteen.json().sync_days[6].recorded, 2);
+    assert.equal(fourteen.json().sync_days[6].members, 3);
+    assert.deepEqual(syncValues[0], [shanghaiDate(-6), today]);
+    // Both strip queries must ignore late joiners who backfilled older days.
+    assert.match(syncSql[0], /JOIN leaderboard_members m ON m\.id=s\.member_id/);
+    assert.match(syncSql[0], /created_at AT TIME ZONE 'Asia\/Shanghai'\)::date <= s\.day/);
+    assert.match(coverageSql[0], /LEFT JOIN leaderboard_members m ON \(m\.created_at AT TIME ZONE 'Asia\/Shanghai'\)::date <= d\.day::date/);
+    assert.deepEqual(coverageValues[0], [shanghaiDate(-6), today]);
 
     const customStart = shanghaiDate(-20), customEnd = shanghaiDate(-3);
     const custom = await app.inject({ method: 'GET', url: `/admin/api/overview?start=${customStart}&end=${customEnd}`, headers: env.headers });
     assert.equal(custom.statusCode, 200);
     assert.equal(custom.json().days.length, 18);
-    assert.deepEqual(dayRanges[2], [customStart, customEnd]);
+    assert.deepEqual(dayRanges[1], [customStart, customEnd]);
 
     const invalid = await app.inject({ method: 'GET', url: `/admin/api/overview?start=${today}&end=${shanghaiDate(-1)}`, headers: env.headers });
     assert.equal(invalid.statusCode, 400);
     assert.equal(invalid.json().error.code, 'invalid_range');
+    await app.close();
+  } finally {
+    (pool as any).query = originalQuery;
+    env.restore();
+  }
+});
+
+test('admin sync detail lists only members that existed on that day without a record', async () => {
+  const env = withAdminEnv();
+  const originalQuery = pool.query.bind(pool);
+  const day = shanghaiDate(-2);
+  const recordedSql: string[] = [];
+  const missingSql: string[] = [];
+  try {
+    (pool as any).query = async (sql: string) => {
+      if (sql.includes('COUNT(*)::int members FROM leaderboard_members')) return { rows: [{ members: 3 }] };
+      if (sql.includes('SELECT m.id,m.nickname,m.role,m.created_at')) { missingSql.push(sql); return { rows: [{ id: 'member-1', nickname: 'Luo', role: 'other', created_at: '2026-01-01T00:00:00Z', last_seen_at: '2026-01-01T00:00:00Z', last_day: '2025-12-31', stats_days: 4 }] }; }
+      if (sql.includes('::int recorded')) { recordedSql.push(sql); return { rows: [{ recorded: 2 }] }; }
+      throw new Error('unexpected query ' + sql);
+    };
+    const app = buildApp();
+    const response = await app.inject({ method: 'GET', url: `/admin/api/overview/sync/${day}`, headers: env.headers });
+    assert.equal(response.statusCode, 200);
+    const body = response.json();
+    assert.equal(body.day, day);
+    assert.equal(body.members, 3);
+    assert.equal(body.recorded, 2);
+    // Late joiners that backfilled older days must not lift a day's `recorded` above its `members`.
+    assert.match(recordedSql[0], /JOIN leaderboard_members m ON m\.id=s\.member_id/);
+    assert.match(recordedSql[0], /created_at AT TIME ZONE 'Asia\/Shanghai'\)::date <= \$1::date/);
+    assert.equal(body.missing_total, 1);
+    assert.equal(body.missing.length, 1);
+    assert.equal(body.missing[0].stats_days, 4);
+    assert.equal(body.missing[0].last_day, '2025-12-31');
+    // Members that join later must never appear as missing on an earlier day.
+    assert.match(missingSql[0], /created_at AT TIME ZONE 'Asia\/Shanghai'\)::date <= \$1::date/);
+    assert.match(missingSql[0], /NOT EXISTS \(SELECT 1 FROM leaderboard_daily_stats s WHERE s\.member_id=m\.id AND s\.day=\$1::date\)/);
+    assert.match(missingSql[0], /ORDER BY last_seen_at DESC NULLS LAST,m\.nickname/);
+    assert.match(missingSql[0], /LIMIT 200/);
+
+    const invalid = await app.inject({ method: 'GET', url: '/admin/api/overview/sync/2026-02-31', headers: env.headers });
+    assert.equal(invalid.statusCode, 400);
+    assert.equal(invalid.json().error.code, 'invalid_date');
+    const anonymous = await app.inject({ method: 'GET', url: `/admin/api/overview/sync/${day}` });
+    assert.equal(anonymous.statusCode, 401);
+    await app.close();
+  } finally {
+    (pool as any).query = originalQuery;
+    env.restore();
+  }
+});
+
+test('admin sync detail reports the full missing total when the list is capped', async () => {
+  const env = withAdminEnv();
+  const originalQuery = pool.query.bind(pool);
+  const day = shanghaiDate(-1);
+  const capped = Array.from({ length: 200 }, (_, index) => ({ id: 'member-' + index, nickname: 'Member ' + index, role: 'other', created_at: '2026-01-01T00:00:00Z', last_seen_at: null, last_day: null, stats_days: 0 }));
+  try {
+    (pool as any).query = async (sql: string) => {
+      if (sql.includes('COUNT(*)::int members FROM leaderboard_members')) return { rows: [{ members: 260 }] };
+      if (sql.includes('SELECT m.id,m.nickname,m.role,m.created_at')) return { rows: capped };
+      if (sql.includes('::int recorded')) return { rows: [{ recorded: 40 }] };
+      throw new Error('unexpected query ' + sql);
+    };
+    const app = buildApp();
+    const response = await app.inject({ method: 'GET', url: `/admin/api/overview/sync/${day}`, headers: env.headers });
+    assert.equal(response.statusCode, 200);
+    const body = response.json();
+    assert.equal(body.members, 260);
+    assert.equal(body.recorded, 40);
+    assert.equal(body.missing.length, 200);
+    assert.equal(body.missing_total, 220);
     await app.close();
   } finally {
     (pool as any).query = originalQuery;

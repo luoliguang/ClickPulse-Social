@@ -71,8 +71,8 @@ const api=async(path,options={})=>{
 let toastTimer=0;
 const toast=(text,error=false)=>{const node=$('message');node.textContent=text||'';node.className=error?'toast error':'toast';node.hidden=!text;clearTimeout(toastTimer);if(text)toastTimer=setTimeout(()=>{node.hidden=true;},error?7000:4000);};
 const formatCount=value=>new Intl.NumberFormat('zh-CN').format(value);
-const formatFull=value=>value?new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)):'—';
-const formatShort=value=>value?new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit'}).format(new Date(value)):'—';
+const formatFull=value=>value?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)):'—';
+const formatShort=value=>value?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit'}).format(new Date(value)):'—';
 const roleLabels={developer:'开发者',designer:'设计师',product_manager:'产品经理',operations:'运营',marketing:'市场/营销',data:'数据/分析',engineer:'工程师',researcher:'科研/学术',teacher:'教师/教育',writer:'写作者/内容创作者',student:'学生',office:'行政/文员',finance:'财务/金融',sales:'销售',hr:'人力资源',customer_support:'客服',legal:'法务',medical:'医疗/健康',freelancer:'自由职业',other:'其他'};
 const roleLabel=role=>roleLabels[role]||'其他';
 const compact=new Intl.NumberFormat('zh-CN',{notation:'compact',maximumFractionDigits:1});
@@ -84,10 +84,12 @@ const formatMonthDay=value=>{if(!value)return '—';const parts=String(value).sp
 /* ---------------- chart tooltip ---------------- */
 let hud=null;
 const hudTooltip=()=>{if(hud)return hud;hud=document.createElement('div');hud.className='hud-tooltip';hud.setAttribute('role','tooltip');hud.hidden=true;document.body.append(hud);return hud;};
-const pointLabel=(day,keyboard,mouse)=>{
+const pointLabel=(day,keyboard,mouse,missing)=>{
+  const head='<span class="hud-day">'+formatMonthDay(day)+'</span>';
+  if(missing)return head+'<span class="hud-empty">没有上传记录</span>';
   const total=keyboard+mouse;
   const share=total?Math.round(keyboard/total*100):0;
-  return '<span class="hud-day">'+formatMonthDay(day)+'</span>'
+  return head
     +'<span class="hud-total">共 '+formatCount(total)+' 次</span>'
     +'<span class="hud-row"><i class="dot key"></i><span>键盘</span><b>'+formatCount(keyboard)+'</b><em>'+share+'%</em></span>'
     +'<span class="hud-row"><i class="dot mouse"></i><span>鼠标</span><b>'+formatCount(mouse)+'</b><em>'+(100-share)+'%</em></span>'
@@ -96,7 +98,7 @@ const pointLabel=(day,keyboard,mouse)=>{
 const positionTooltip=(node,el,event)=>{const rect=el.getBoundingClientRect();let x=event?event.clientX:rect.left+rect.width/2;let y=event?event.clientY:rect.top;node.style.left='0';node.style.top='0';const nw=node.offsetWidth,nh=node.offsetHeight,gap=14;x=Math.min(Math.max(x+gap,8),window.innerWidth-nw-8);y=Math.max(8,Math.min(y-nh-gap,window.innerHeight-nh-8));node.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px)';};
 const bindChartTooltip=container=>{
   const node=hudTooltip();let active=null;
-  const show=(el,event)=>{if(!el||!el.dataset.pointDay)return;active=el;el.classList.add('hover');node.innerHTML=pointLabel(el.dataset.pointDay,Number(el.dataset.pointKeyboard),Number(el.dataset.pointMouse));node.hidden=false;positionTooltip(node,el,event);};
+  const show=(el,event)=>{if(!el||!el.dataset.pointDay)return;active=el;el.classList.add('hover');node.innerHTML=pointLabel(el.dataset.pointDay,Number(el.dataset.pointKeyboard),Number(el.dataset.pointMouse),el.dataset.pointMissing==='1');node.hidden=false;positionTooltip(node,el,event);};
   const hide=()=>{if(active)active.classList.remove('hover');active=null;node.hidden=true;};
   container.addEventListener('pointerover',event=>{const el=event.target.closest('[data-point-day]');if(el)show(el,event);});
   container.addEventListener('pointermove',event=>{const el=event.target.closest('[data-point-day]');if(!el)return;if(el!==active)show(el,event);positionTooltip(node,el,event);});
@@ -104,7 +106,7 @@ const bindChartTooltip=container=>{
   container.addEventListener('focusin',event=>{const el=event.target.closest('[data-point-day]');if(el)show(el);});
   container.addEventListener('focusout',event=>{const el=event.target.closest('[data-point-day]');if(el)hide();});
 };
-const markPoint=(el,day,keyboard,mouse)=>{el.dataset.pointDay=day;el.dataset.pointKeyboard=String(keyboard);el.dataset.pointMouse=String(mouse);el.tabIndex=0;el.setAttribute('role','img');el.setAttribute('aria-label',formatMonthDay(day)+' 键 '+formatCount(keyboard)+' 鼠 '+formatCount(mouse));};
+const markPoint=(el,day,keyboard,mouse,missing)=>{el.dataset.pointDay=day;el.dataset.pointKeyboard=String(keyboard);el.dataset.pointMouse=String(mouse);if(missing)el.dataset.pointMissing='1';el.tabIndex=0;el.setAttribute('role','img');el.setAttribute('aria-label',formatMonthDay(day)+(missing?' 没有上传记录':' 键 '+formatCount(keyboard)+' 鼠 '+formatCount(mouse)));};
 
 /* ---------------- date range filter ---------------- */
 const createRangeFilter=(onChange,initialDays)=>{
@@ -169,7 +171,7 @@ async function loadOverview(){
     const body=$('recent-members');body.replaceChildren();
     for(const member of recent.members){
       const row=document.createElement('tr');
-      const name=document.createElement('td');const strong=document.createElement('strong');strong.textContent=member.nickname;name.append(strong);
+      const name=document.createElement('td');const strong=document.createElement('button');strong.type='button';strong.className='row-link';strong.textContent=member.nickname;strong.title='查看成员详情';strong.addEventListener('click',()=>openMember(member.id,strong));name.append(strong);
       const today=document.createElement('td');today.dataset.label='今日';today.className='num';today.textContent=formatCount(member.today_keyboard+member.today_mouse);
       const seen=document.createElement('td');seen.dataset.label='最后同步';seen.textContent=member.last_seen_at?formatShort(member.last_seen_at)+' '+new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(member.last_seen_at)):'未同步';
       row.append(name,today,seen);body.append(row);
@@ -197,27 +199,93 @@ function renderChart(days){
     col.append(bar,value,label);plot.append(col);
   }
 }
+let syncDay=null;
+// An upload always writes a row, so a missing row means the member stored nothing for that day.
+// "members" counts only members that already existed on that day.
+const syncStatus=item=>!item.members?['none','—']:!item.recorded?['missing','0/'+item.members]:item.recorded<item.members?['partial',item.recorded+'/'+item.members]:['full',item.recorded+'/'+item.members];
 function renderSync(days){
   const strip=$('sync-strip');strip.replaceChildren();
-  const list=days.map(day=>({day:day.day,total:day.keyboard+day.mouse}));
-  const last=list[list.length-1];
-  for(const item of list){
-    const cell=document.createElement('div');cell.className='sync-day';
-    if(!item.total)cell.dataset.empty='1';
+  const last=days[days.length-1];
+  let complete=0;
+  for(const item of days){
+    const status=syncStatus(item);
+    const state=status[0];
+    if(state==='full')complete+=1;
+    const cell=document.createElement('button');cell.type='button';cell.className='sync-day';cell.dataset.day=item.day;cell.dataset.state=state;
     if(last&&item.day===last.day)cell.dataset.today='1';
+    const selected=syncDay===item.day;
+    cell.setAttribute('aria-pressed',selected?'true':'false');
     const label=document.createElement('b');label.textContent=item.day.slice(5);
-    const value=document.createElement('span');value.textContent=item.total?'已上传':'无数据';
-    cell.append(label,value);strip.append(cell);
+    const value=document.createElement('span');value.textContent=status[1];
+    cell.append(label,value);
+    cell.setAttribute('aria-label',formatMonthDay(item.day)+'已同步 '+item.recorded+' 位，应上传 '+item.members+' 位，查看缺少记录的成员');
+    if(!item.members){cell.disabled=true;cell.setAttribute('aria-label',formatMonthDay(item.day)+'还没有成员');}
+    cell.addEventListener('click',()=>toggleSyncDay(item.day));
+    strip.append(cell);
   }
-  const missing=list.filter(item=>!item.total).length;
-  const total=list.reduce((sum,item)=>sum+item.total,0);
-  const avg=list.length?Math.round(total/list.length):0;
+  const total=days.reduce((sum,item)=>sum+item.keyboard+item.mouse,0);
+  const avg=days.length?Math.round(total/days.length):0;
   const line=$('sync-facts');line.replaceChildren();
   const addStrong=(text,value)=>{const b=document.createElement('b');b.textContent=value;line.append(document.createTextNode(text),b);};
-  addStrong('近 7 天缺失 ',missing+' 天');
+  addStrong('近 7 天 ',days.length&&complete===days.length?'每天全员同步':complete+'/'+days.length+' 天全员同步');
   line.append(document.createTextNode(' · 日均交互 '));
   const avgNode=document.createElement('b');avgNode.textContent=formatCount(avg);line.append(avgNode);
-  if(avg&&last){const diff=Math.round((last.total-avg)/avg*100);line.append(document.createTextNode(' · 今日较日均 '+(diff>=0?'高 ':'低 ')+Math.abs(diff)+'%'));}
+  const lastTotal=last?last.keyboard+last.mouse:0;
+  if(avg){const diff=Math.round((lastTotal-avg)/avg*100);line.append(document.createTextNode(' · 今日较日均 '+(diff>=0?'高 ':'低 ')+Math.abs(diff)+'%'));}
+  if(days.length&&complete<days.length&&days.some(item=>item.members))line.append(document.createTextNode(' · 点日期查看缺记录的成员'));
+  if(syncDay&&!days.some(item=>item.day===syncDay))closeSyncDay();
+  else if(syncDay)loadSyncDay(syncDay);
+}
+function toggleSyncDay(day){
+  if(syncDay===day){closeSyncDay();return;}
+  syncDay=day;
+  $('sync-missing').hidden=false;
+  for(const cell of $('sync-strip').children)cell.setAttribute('aria-pressed',cell.dataset.day===day?'true':'false');
+  loadSyncDay(day);
+}
+async function loadSyncDay(day){
+  $('sync-missing').hidden=false;
+  $('sync-missing-title').textContent=formatMonthDay(day)+'缺少记录的成员';
+  $('sync-missing-note').textContent='加载中…';
+  $('sync-missing-list').replaceChildren();
+  $('sync-missing-empty').hidden=true;
+  const request=day;
+  try{
+    const data=await api('/admin/api/overview/sync/'+day);
+    if(syncDay!==request)return;
+    renderSyncMissing(data);
+  }catch(error){
+    if(syncDay!==request)return;
+    $('sync-missing-note').textContent='加载失败：'+error.message;
+  }
+}
+function renderSyncMissing(data){
+  const total=data.missing_total??data.missing.length;
+  $('sync-missing-note').textContent='应上传 '+data.members+' 位，已同步 '+data.recorded+' 位，缺少 '+total+' 位。'+(total>data.missing.length?'（仅列出前 '+data.missing.length+' 位）':'')+'成员在当天之后加入的不计入。';
+  const list=$('sync-missing-list');list.replaceChildren();
+  const empty=$('sync-missing-empty');
+  if(!data.missing.length){empty.textContent=data.members?'当天所有成员都有记录。':'当天还没有成员。';empty.hidden=false;return;}
+  empty.hidden=true;
+  for(const member of data.missing){
+    const row=document.createElement('tr');
+    const name=document.createElement('td');
+    const open=document.createElement('button');open.type='button';open.className='row-link';open.textContent=member.nickname||'未命名成员';
+    open.title='查看成员详情';
+    open.addEventListener('click',()=>openMember(member.id,open));
+    const id=document.createElement('span');id.className='row-sub mono';id.textContent='…'+member.id.slice(-6);
+    name.append(open,id);
+    const count=document.createElement('td');count.className='num';count.textContent=member.stats_days?formatCount(member.stats_days)+' 天':'从未';
+    const lastDay=document.createElement('td');lastDay.className='mono';lastDay.textContent=member.last_day?formatMonthDay(member.last_day):'—';
+    const seen=document.createElement('td');seen.textContent=member.last_seen_at?formatFull(member.last_seen_at):'—';
+    row.append(name,count,lastDay,seen);
+    list.append(row);
+  }
+}
+function closeSyncDay(){
+  syncDay=null;
+  $('sync-missing').hidden=true;
+  $('sync-missing-list').replaceChildren();
+  for(const cell of $('sync-strip').children)cell.setAttribute('aria-pressed','false');
 }
 
 /* ---------------- invitations ---------------- */
@@ -315,21 +383,27 @@ function renderPager(){
 }
 
 /* ---------------- member detail ---------------- */
-async function openMember(id,trigger){
+const MEMBER_TABS=['info','days','security','merge'];
+const memberHash=()=>{const matched=/^#member\/([^/]+)(?:\/(info|days|security|merge))?$/.exec(location.hash);if(!matched)return null;try{return {id:decodeURIComponent(matched[1]),tab:matched[2]||'info'};}catch{return null;}};
+const setHash=(hash,replace)=>{const url=location.pathname+location.search+hash;if(replace)history.replaceState(null,'',url);else history.pushState(null,'',url);};
+async function openMember(id,trigger,tab,fromHistory){
   try{
     detailFilter.reset();
     const [detail,candidates]=await Promise.all([api('/admin/api/members/'+encodeURIComponent(id)+'?'+detailFilter.query()),api('/admin/api/members?limit=200')]);
-    detailData=detail;detailTrigger=trigger;mergeCandidates=candidates.members;
-    renderDetail();showTab('info');
+    detailData=detail;detailTrigger=trigger||null;mergeCandidates=candidates.members;
+    renderDetail();showTab(tab||'info');
     for(const key of Object.keys(views))$('view-'+key).hidden=true;
     $('view-member').hidden=false;
+    const current=memberHash();
+    if(!fromHistory&&!(current&&current.id===detail.member.id))setHash('#member/'+encodeURIComponent(detail.member.id)+'/'+(tab||'info'),false);
     window.scrollTo({top:0});
     $('member-back').focus({preventScroll:true});
   }catch(error){handleError(error);}
 }
-function closeDetail(){
+function closeDetail(fromHistory){
   detailData=null;mergeCandidates=[];
   $('detail-code-list').replaceChildren();$('detail-codes-out').hidden=true;closeMerge();
+  if(!fromHistory&&memberHash())setHash('',false);
   showView('members');
   const destination=detailTrigger?.isConnected?detailTrigger:$('member-query');
   destination.focus({preventScroll:true});detailTrigger=null;
@@ -345,26 +419,51 @@ function setEditing(on){
   for(const text of panel.querySelectorAll('.day-readonly'))text.hidden=on;
   for(const button of panel.querySelectorAll('.save-day'))button.hidden=!on;
 }
-function renderTrend(days){
+const shanghaiDayOf=value=>{const date=new Date(value);return Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);};
+const nextDay=day=>{const date=new Date(day+'T00:00:00Z');date.setUTCDate(date.getUTCDate()+1);return date.toISOString().slice(0,10);};
+// Day-by-day series for the requested range: uploaded rows plus the days the member kept no
+// record. Days before the member joined are not listed at all, so "0" always means "did not upload".
+// A first sync backfills the last few days, so real rows can precede created_at; never hide them.
+function detailSeries(data){
+  const map=new Map((data.days||[]).map(day=>[day.day,day]));
+  const joinDay=data.member?shanghaiDayOf(data.member.created_at):'';
+  const start=data.start_day||'',end=data.end_day||'';
+  if(!start||!end)return {series:(data.days||[]).slice().reverse().map(day=>Object.assign({recorded:true},day)),joinDay,start,end};
+  const firstDay=(data.days||[]).reduce((min,day)=>!min||day.day<min?day.day:min,'');
+  const joinStart=joinDay&&joinDay>start?joinDay:start;
+  const cursorStart=firstDay&&firstDay<joinStart?firstDay:joinStart;
+  const series=[];
+  for(let cursor=cursorStart,guard=0;cursor<=end&&guard<400;cursor=nextDay(cursor),guard+=1){
+    const day=map.get(cursor);
+    series.push(day?{day:cursor,keyboard:day.keyboard,mouse:day.mouse,updated_at:day.updated_at,recorded:true}:{day:cursor,keyboard:0,mouse:0,updated_at:null,recorded:false});
+  }
+  return {series,joinDay,start,end};
+}
+function renderTrend(data){
   const box=$('detail-trend'),foot=$('detail-trend-foot');
   box.replaceChildren();
-  const series=days.slice().reverse();
+  const {series}=detailSeries(data);
   box.style.setProperty('--cols',String(Math.max(series.length,1)));
   const peak=Math.max(1,...series.map(day=>day.keyboard+day.mouse));
   for(const day of series){
     const total=day.keyboard+day.mouse;
     const col=document.createElement('div');col.className='tcol';
-    col.style.height=Math.max(total?4:2,Math.round(total/peak*100))+'%';
-    markPoint(col,day.day,day.keyboard,day.mouse);
-    const mouse=document.createElement('i');mouse.className='m';mouse.style.height=(total?day.mouse/total*100:0)+'%';
-    const key=document.createElement('i');key.className='k';key.style.height=(total?day.keyboard/total*100:100)+'%';
-    col.append(mouse,key);box.append(col);
+    if(!day.recorded)col.dataset.missing='1';
+    col.style.height=(day.recorded?Math.max(total?4:2,Math.round(total/peak*100)):12)+'%';
+    markPoint(col,day.day,day.keyboard,day.mouse,!day.recorded);
+    if(day.recorded){
+      const mouse=document.createElement('i');mouse.className='m';mouse.style.height=(total?day.mouse/total*100:0)+'%';
+      const key=document.createElement('i');key.className='k';key.style.height=(total?day.keyboard/total*100:100)+'%';
+      col.append(mouse,key);
+    }
+    box.append(col);
   }
-  if(!series.length){const empty=document.createElement('p');empty.className='empty';empty.textContent='这段时间没有已上传的每日数据。';box.append(empty);}
+  if(!series.length){const empty=document.createElement('p');empty.className='empty';empty.textContent='这段时间没有每日记录。';box.append(empty);}
   foot.replaceChildren();
   if(series.length){
     const keySum=series.reduce((sum,day)=>sum+day.keyboard,0),mouseSum=series.reduce((sum,day)=>sum+day.mouse,0);
-    const range=document.createElement('span');range.textContent=formatDay(series[0].day)+' → '+formatDay(series[series.length-1].day)+' · 共 '+series.length+' 天';
+    const recorded=series.filter(day=>day.recorded).length;
+    const range=document.createElement('span');range.textContent=formatDay(series[0].day)+' → '+formatDay(series[series.length-1].day)+' · 共 '+series.length+' 天'+(recorded<series.length?'（'+recorded+' 天有记录）':'');
     const sums=document.createElement('span');sums.textContent='键 '+formatCount(keySum)+' · 鼠 '+formatCount(mouseSum);
     foot.append(range,sums);
   }
@@ -376,6 +475,7 @@ function renderTrend(days){
 }
 function syncSource(){$('merge-source-id').textContent=$('merge-source').value||'';}
 function showTab(name){
+  if(MEMBER_TABS.indexOf(name)<0)name='info';
   for(const tab of document.querySelectorAll('[data-tab]')){
     const selected=tab.dataset.tab===name;
     tab.setAttribute('aria-selected',String(selected));
@@ -383,6 +483,10 @@ function showTab(name){
   }
   for(const panel of document.querySelectorAll('[data-panel]'))panel.hidden=panel.dataset.panel!==name;
   if(name!=='days'&&editing)setEditing(false);
+  if(detailData){
+    const current=memberHash();
+    if(!current||current.id!==detailData.member.id||current.tab!==name)setHash('#member/'+encodeURIComponent(detailData.member.id)+'/'+name,true);
+  }
 }
 function renderDetail(){
   const member=detailData.member,data=detailData;
@@ -395,7 +499,8 @@ function renderDetail(){
   visibility.textContent=member.activity_visible?'资料公开':'资料隐藏';
   visibility.className='pill'+(member.activity_visible?'':' private');
   $('detail-uid').textContent=member.id;
-  $('tab-days-count').textContent=String(data.days.length);
+  // The badge matches the "recorded days" card below; the day table itself still shows every calendar day in range.
+  $('tab-days-count').textContent=String(detailSeries(data).series.filter(day=>day.recorded).length);
   $('tab-devices-count').textContent=String(data.devices.length);
   const lastSeen=data.devices.map(item=>item.last_seen_at).filter(Boolean).sort().pop()||null;
   const keyTotal=data.total.keyboard,mouseTotal=data.total.mouse,interactions=keyTotal+mouseTotal;
@@ -412,22 +517,29 @@ function renderDetail(){
   const info=$('detail-info');info.replaceChildren();
   const facts=[['成员 ID',member.id,true],['角色',roleLabel(member.role)],['资料可见性',member.activity_visible?'公开（出现在排行榜）':'隐藏（不出现在排行榜）'],['加入时间',formatFull(member.created_at)],['最近同步',lastSeen?formatFull(lastSeen):'从未同步'],['剩余恢复码',(member.recovery_codes||0)+' 个']];
   for(const [label,value,mono] of facts){const row=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;const content=document.createElement('span');content.textContent=value;if(mono)content.className='mono';dd.append(content);row.append(dt,dd);info.append(row);}
-  renderTrend(data.days);
+  renderTrend(data);
   const devicesQuick=$('detail-devices-quick');devicesQuick.replaceChildren();
   const recentDevices=data.devices.slice().sort((a,b)=>String(b.last_seen_at||'').localeCompare(String(a.last_seen_at||''))).slice(0,3);
   if(!recentDevices.length){const li=document.createElement('li');li.className='empty-line';li.textContent='没有已登录的设备。';devicesQuick.append(li);}
   for(const device of recentDevices){const li=document.createElement('li');const name=document.createElement('span');name.className='dev-name';name.textContent=device.name||'未命名设备';const time=document.createElement('span');time.className='dev-time';time.textContent=device.last_seen_at?formatFull(device.last_seen_at):'未使用';li.append(name,time);devicesQuick.append(li);}
-  $('detail-days-count').textContent=String(data.days.length);
-  $('days-foot-count').textContent=String(data.days.length);
+  const daySeries=detailSeries(data).series;
+  $('detail-days-count').textContent=String(daySeries.length);
+  $('days-foot-count').textContent=String(daySeries.length);
   $('detail-codes-out').hidden=true;
   const days=$('detail-days');days.replaceChildren();
-  const peakDay=Math.max(1,...data.days.map(day=>day.keyboard+day.mouse));
-  if(!data.days.length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=4;cell.className='empty';cell.textContent='这段时间没有已上传的每日数据。';row.append(cell);days.append(row);}
-  for(const day of data.days){
+  const peakDay=Math.max(1,...daySeries.map(day=>day.keyboard+day.mouse));
+  if(!daySeries.length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=5;cell.className='empty';cell.textContent='这段时间没有每日记录。';row.append(cell);days.append(row);}
+  for(const day of daySeries){
     const row=document.createElement('tr');
     const date=document.createElement('td');date.dataset.label='日期';
     const dateValue=document.createElement('span');dateValue.className='day-date';dateValue.textContent=day.day;
-    const dateStamp=document.createElement('span');dateStamp.className='day-stamp';dateStamp.textContent=formatShort(day.updated_at)+' 更新';date.append(dateValue,dateStamp);
+    const dateStamp=document.createElement('span');dateStamp.className='day-stamp';dateStamp.textContent=!day.recorded?'未上传':day.keyboard+day.mouse===0?'零交互上传':formatShort(day.updated_at)+' 更新';date.append(dateValue,dateStamp);
+    if(!day.recorded){
+      row.className='drow-missing';
+      const note=document.createElement('td');note.colSpan=3;note.className='day-missing';note.textContent='没有上传记录';
+      const blank=document.createElement('td');blank.className='row-action';
+      row.append(date,note,blank);days.append(row);continue;
+    }
     const barCell=document.createElement('td');barCell.dataset.label='键/鼠分布';
     const bar=document.createElement('div');bar.className='dbar';bar.title='键 '+formatCount(day.keyboard)+' · 鼠 '+formatCount(day.mouse);
     const keyBar=document.createElement('i');keyBar.className='k';keyBar.style.width=(day.keyboard/peakDay*100).toFixed(2)+'%';
@@ -567,12 +679,12 @@ async function runMerge(event){
 }
 
 /* ---------------- wiring ---------------- */
-$('nav-overview').addEventListener('click',()=>showView('overview'));
-$('nav-members').addEventListener('click',()=>showView('members'));
-$('nav-invitations').addEventListener('click',()=>showView('invitations'));
-$('refresh').addEventListener('click',()=>showView(view));
+$('nav-overview').addEventListener('click',()=>{showView('overview');setHash('',true);});
+$('nav-members').addEventListener('click',()=>{showView('members');setHash('',true);});
+$('nav-invitations').addEventListener('click',()=>{showView('invitations');setHash('',true);});
+$('refresh').addEventListener('click',()=>{showView(view);setHash('',true);});
 $('logout').addEventListener('click',async()=>{try{await api('/admin/api/session',{method:'DELETE'});}finally{showLogin();}});
-$('login-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('login-button');button.disabled=true;try{await api('/admin/api/session',{method:'POST',body:JSON.stringify({password:$('password').value})});$('password').value='';showDashboard();showView('overview');}catch(error){toast(error.message,true);}finally{button.disabled=false;}});
+$('login-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('login-button');button.disabled=true;try{await api('/admin/api/session',{method:'POST',body:JSON.stringify({password:$('password').value})});$('password').value='';showDashboard();showView('overview');setHash('',true);}catch(error){toast(error.message,true);}finally{button.disabled=false;}});
 $('generate-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('generate-button');button.disabled=true;button.textContent='生成中…';try{const data=await api('/admin/api/invitations',{method:'POST',body:JSON.stringify({max_uses:Number($('max-uses').value),valid_days:Number($('valid-days').value),count:Number($('count').value)})});showCodes(data.codes);toast('邀请码已生成。原始邀请码只显示这一次，请立即保存。');await loadInvitations();}catch(error){toast(error.message,true);}finally{button.disabled=false;button.textContent='生成邀请码';}});
 $('revoke-cancel').addEventListener('click',closeRevoke);
 $('revoke-close').addEventListener('click',closeRevoke);
@@ -583,7 +695,7 @@ $('member-search').addEventListener('submit',event=>{event.preventDefault();memb
 $('member-page-size').addEventListener('change',event=>{memberPageSize=Number(event.currentTarget.value);loadMembers(1);});
 $('page-prev').addEventListener('click',()=>{if(memberPage>1)loadMembers(memberPage-1);});
 $('page-next').addEventListener('click',()=>{if(memberPage<memberData.pages)loadMembers(memberPage+1);});
-$('member-back').addEventListener('click',closeDetail);
+$('member-back').addEventListener('click',()=>closeDetail());
 $('detail-codes').addEventListener('click',regenerateCodes);
 $('detail-codes-quick').addEventListener('click',()=>{showTab('security');$('detail-codes').focus();});
 $('detail-merge-quick').addEventListener('click',()=>showTab('merge'));
@@ -605,6 +717,7 @@ for(const [index,tab] of detailTabs.entries()){
   });
 }
 $('days-edit-toggle').addEventListener('click',()=>setEditing(!editing));
+$('sync-missing-close').addEventListener('click',()=>{const cell=[...$('sync-strip').children].find(item=>item.dataset.day===syncDay);closeSyncDay();if(cell)cell.focus({preventScroll:true});});
 document.addEventListener('keydown',event=>{
   if(event.defaultPrevented||event.key!=='Escape'||$('view-member').hidden||!$('revoke-dialog').hidden)return;
   if(event.target instanceof Element&&event.target.closest('select'))return;
@@ -616,8 +729,15 @@ const detailFilter=createRangeFilter(()=>{if(detailData)refreshDetail();},30);
 $('detail-range').append(detailFilter.el);
 bindChartTooltip($('chart'));
 bindChartTooltip($('detail-trend'));
+window.addEventListener('popstate',()=>{
+  const entry=memberHash();
+  if(entry)openMember(entry.id,null,entry.tab,true);
+  else if(!$('view-member').hidden)closeDetail(true);
+});
 showDashboard();showView('overview');
-api('/admin/api/overview').catch(handleError);`;
+api('/admin/api/overview').catch(handleError);
+const initialMember=memberHash();
+if(initialMember)openMember(initialMember.id,null,initialMember.tab,true);`;
 
 export const ADMIN_HTML = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClickPulse 管理台</title>
@@ -725,12 +845,32 @@ body[data-view=member] .tb-title{display:none}
 .overview-grid{align-items:start}
 .stack{display:grid;gap:18px;align-content:start}
 .sync-strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;padding:8px 16px 8px}
-.sync-day{display:grid;justify-items:center;gap:3px;padding:8px 1px;border:1px solid transparent;border-radius:var(--radius-sm);background:var(--surface-3);white-space:nowrap}
+.sync-day{display:grid;justify-items:center;gap:3px;padding:8px 1px;border:1px solid transparent;border-radius:var(--radius-sm);background:var(--surface-3);white-space:nowrap;font:inherit;color:inherit;cursor:pointer;transition:background .12s,border-color .12s}
+.sync-day:hover:not(:disabled){background:var(--selected)}
+.sync-day:disabled{cursor:default}
 .sync-day b{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink-2)}
 .sync-day span{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
-.sync-day[data-empty="1"]{border:1px dashed var(--control);background:transparent}
-.sync-day[data-empty="1"] b{color:var(--muted);font-weight:500}
-.sync-day[data-today="1"]{border-color:var(--brand-line);background:var(--brand-soft)}
+.sync-day[data-state="none"]{border:1px dashed var(--control);background:transparent}
+.sync-day[data-state="none"] b{color:var(--muted);font-weight:500}
+.sync-day[data-state="partial"]{border:1px dashed var(--warn)}
+.sync-day[data-state="partial"] span{color:var(--warn)}
+.sync-day[data-state="missing"]{border:1px dashed var(--danger);background:var(--danger-soft)}
+.sync-day[data-state="missing"] span{color:var(--danger)}
+.sync-day[data-today="1"]:not([data-state="partial"]):not([data-state="missing"]){border-color:var(--brand-line);background:var(--brand-soft)}
+.sync-day[data-state="partial"][data-today="1"],.sync-day[data-state="missing"][data-today="1"]{background:var(--brand-soft)}
+.sync-day[aria-pressed="true"]{border:1px solid var(--brand);box-shadow:inset 0 0 0 1px var(--brand-line)}
+.sync-missing{margin:0 16px 16px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-3);overflow:clip}
+.sync-missing-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 12px}
+.sync-missing-head h3{margin:0;font-size:13px;line-height:1.4}
+.sync-missing-head p{margin:2px 0 0;color:var(--muted);font-size:11.5px;line-height:1.6}
+.sync-missing .recent-table{max-height:340px;overflow:auto}
+.sync-missing .recent-table th{position:sticky;top:0;z-index:1;background:var(--surface-3);border-block:0;box-shadow:inset 0 -1px 0 var(--line-2),inset 0 1px 0 var(--line-2)}
+.sync-missing .recent-table td:first-child{max-width:22ch}
+.sync-missing .empty{padding:16px 12px}
+.row-link{display:inline;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-weight:600;text-align:left;cursor:pointer;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}
+.row-link:hover{color:var(--brand);text-decoration-color:var(--brand)}
+.row-link:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:3px}
+.row-sub{display:block;margin-top:1px;color:var(--muted);font-size:11px}
 .sync-facts{margin:0;padding:2px 16px 14px;color:var(--muted);font-size:11.5px;line-height:1.7}
 .sync-facts b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .invitation-grid{grid-template-columns:minmax(230px,.72fr) minmax(0,1.78fr)}
@@ -900,6 +1040,11 @@ th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
 .trend .tcol .k{background:var(--key)}
 .trend .tcol .m{background:var(--mouse)}
 .trend .tcol.hover{filter:brightness(1.18) saturate(1.2)}
+.trend .tcol[data-missing="1"]{background:transparent;border:1px dashed var(--control)}
+.trend .tcol[data-missing="1"].hover{border-color:var(--brand);filter:none}
+.hud-empty{color:var(--muted);font-size:11.5px;line-height:1.5}
+.drow-missing .day-date,.drow-missing td{color:var(--muted)}
+.day-missing{font-size:12px;color:var(--muted);line-height:1.5}
 .trend-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 16px 12px;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
 .mode-note{margin:3px 0 0;color:var(--muted);font-size:12px}
 .mode-note.warn{color:var(--warn);font-weight:500}
@@ -1012,6 +1157,8 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
   .recent-table tr{padding-inline:14px}
   .recent-table td:first-child{max-width:none}
   .day-cell{justify-items:end}
+  /* The "未上传" stamp already carries this on narrow screens; the extra line only adds height. */
+  .drow-missing .day-missing{display:none}
   .member-id{max-width:100%}
   .members-table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 16px;padding:10px 14px}
   .members-table tbody td{padding:3px 0}
@@ -1074,13 +1221,13 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 <div class="grid-2 overview-grid">
 <div class="stack">
 <section class="panel"><div class="panel-head"><div><h2>活动趋势</h2><p id="chart-note">每日键盘与鼠标次数，柱体按占比分段</p></div><div class="panel-tools"><div id="overview-range"></div><div class="legend"><span><i class="k"></i>键盘</span><span><i class="m"></i>鼠标</span></div></div></div><div id="chart" class="chart"></div></section>
-<section class="panel"><div class="panel-head"><div><h2>上传状态</h2><p>近 7 天每天是否有数据，缺失通常意味着成员当天没有上传</p></div></div><div id="sync-strip" class="sync-strip"></div><p id="sync-facts" class="sync-facts"></p></section>
+<section class="panel"><div class="panel-head"><div><h2>上传状态</h2><p>近 7 天每天有多少成员上传（零交互也算上传），点日期查看缺记录成员</p></div></div><div id="sync-strip" class="sync-strip"></div><p id="sync-facts" class="sync-facts"></p><div id="sync-missing" class="sync-missing" aria-live="polite" hidden><div class="sync-missing-head"><div><h3 id="sync-missing-title">缺少记录</h3><p id="sync-missing-note"></p></div><button id="sync-missing-close" class="btn sm" type="button">收起</button></div><div class="table-wrap recent-table"><table><thead><tr><th>成员</th><th class="num">记录天数</th><th>最后一次记录</th><th>最后同步</th></tr></thead><tbody id="sync-missing-list"></tbody></table><p id="sync-missing-empty" class="empty" hidden></p></div></div></section>
 </div>
 <section class="panel"><div class="panel-head"><div><h2>最近同步的成员</h2><p>按最近一次上传时间排序</p></div></div><div class="table-wrap recent-table"><table><thead><tr><th>成员</th><th class="num">今日</th><th>最后同步</th></tr></thead><tbody id="recent-members"></tbody></table><div id="recent-empty" class="empty" hidden>还没有成员同步数据。</div></div></section>
 </div>
 </section>
 <section id="view-members" class="view" hidden>
-<section class="panel"><div class="panel-head"><div><h2>成员</h2><p>按最近同步时间排序。修复数据前先确认成员 ID。</p></div><form id="member-search" class="search" role="search"><input id="member-query" class="input" type="search" maxlength="64" placeholder="搜索昵称" aria-label="搜索昵称"><button class="btn" type="submit">搜索</button></form></div>
+<section class="panel"><div class="panel-head"><div><h2>成员</h2><p>按最近同步时间排序。修复数据前先确认成员 ID。</p></div><form id="member-search" class="search" role="search"><input id="member-query" class="input" type="search" maxlength="64" placeholder="搜索昵称或成员 ID" aria-label="搜索昵称或成员 ID"><button class="btn" type="submit">搜索</button></form></div>
 <div class="table-wrap"><table class="members-table"><thead><tr><th>成员</th><th class="num">今日</th><th class="num">本周</th><th class="num">总计</th><th class="num">设备</th><th>最后同步</th><th></th></tr></thead><tbody id="member-list"></tbody></table></div>
 <div id="member-empty" class="empty" hidden>没有匹配的成员。</div>
 <div class="pager"><span id="pager-summary">共 0 位成员</span><div class="pager-controls"><span class="select-wrap pager-size"><select id="member-page-size" aria-label="每页数量"><option value="10">10 条</option><option value="20" selected>20 条</option><option value="50">50 条</option><option value="100">100 条</option></select></span><button id="page-prev" class="btn sm" type="button">上一页</button><span id="pager-pages">第 1 / 1 页</span><button id="page-next" class="btn sm" type="button">下一页</button></div></div>

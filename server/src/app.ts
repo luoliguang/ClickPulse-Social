@@ -269,16 +269,30 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
       cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
     // The upload-status strip stays fixed to the last 7 days regardless of chart range.
+    // `recorded` counts members that stored a row for the day: an upload with zero activity
+    // still writes a row, so it separates "uploaded nothing" from "did not upload".
+    // The member join keeps late joiners who backfilled older days out of that day's count,
+    // so `recorded` can never exceed `members`.
     const syncStart = shanghaiDate(-6);
-    const syncRecent = await pool.query(`SELECT day::text AS day,SUM(keyboard)::text keyboard,SUM(mouse)::text mouse
-      FROM leaderboard_daily_stats WHERE day BETWEEN $1 AND $2 GROUP BY day`, [syncStart, today]);
-    const syncCounts = new Map<string, { keyboard: number; mouse: number }>();
-    for (const row of syncRecent.rows) syncCounts.set(row.day, { keyboard: Number(row.keyboard), mouse: Number(row.mouse) });
-    const sync_days: { day: string; keyboard: number; mouse: number }[] = [];
+    const syncRecent = await pool.query(`SELECT s.day::text AS day,COUNT(DISTINCT s.member_id)::int recorded,SUM(s.keyboard)::text keyboard,SUM(s.mouse)::text mouse
+      FROM leaderboard_daily_stats s JOIN leaderboard_members m ON m.id=s.member_id
+      WHERE s.day BETWEEN $1 AND $2 AND (m.created_at AT TIME ZONE 'Asia/Shanghai')::date <= s.day
+      GROUP BY s.day`, [syncStart, today]);
+    const syncCounts = new Map<string, { recorded: number; keyboard: number; mouse: number }>();
+    for (const row of syncRecent.rows) syncCounts.set(row.day, { recorded: Number(row.recorded), keyboard: Number(row.keyboard), mouse: Number(row.mouse) });
+    // Only members that already existed on that day can be expected to upload for it.
+    // The series is built from naive timestamps so the day labels never shift with the server timezone.
+    const syncCoverage = await pool.query(`SELECT to_char(d.day,'YYYY-MM-DD') AS day,COUNT(m.id)::int members
+      FROM generate_series($1::date::timestamp,$2::date::timestamp,interval '1 day') AS d(day)
+      LEFT JOIN leaderboard_members m ON (m.created_at AT TIME ZONE 'Asia/Shanghai')::date <= d.day::date
+      GROUP BY d.day`, [syncStart, today]);
+    const syncMembers = new Map<string, number>();
+    for (const row of syncCoverage.rows) syncMembers.set(row.day, Number(row.members));
+    const sync_days: { day: string; keyboard: number; mouse: number; recorded: number; members: number }[] = [];
     for (let offset = 6; offset >= 0; offset -= 1) {
       const day = shanghaiDate(-offset);
       const value = syncCounts.get(day);
-      sync_days.push({ day, keyboard: value?.keyboard ?? 0, mouse: value?.mouse ?? 0 });
+      sync_days.push({ day, keyboard: value?.keyboard ?? 0, mouse: value?.mouse ?? 0, recorded: value?.recorded ?? 0, members: syncMembers.get(day) ?? 0 });
     }
     const invites = await pool.query(`SELECT COUNT(*) FILTER (WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW()) AND uses<max_uses)::int active,
       COALESCE(SUM(GREATEST(0,max_uses-uses)) FILTER (WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW())),0)::text remaining_slots
@@ -298,6 +312,42 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
     };
   });
 
+  app.get('/admin/api/overview/sync/:day', {
+    schema: { params: { type: 'object', additionalProperties: false, required: ['day'], properties: { day: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } } } }
+  }, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
+    const { day } = request.params as { day: string };
+    if (!isValidDay(day)) return fail(reply, 400, 'invalid_date', 'Date is invalid');
+    // Members that already existed on the day but kept no record for it.
+    const missing = await pool.query(`SELECT m.id,m.nickname,m.role,m.created_at,
+      (SELECT MAX(d.last_seen_at) FROM leaderboard_devices d WHERE d.member_id=m.id) last_seen_at,
+      (SELECT MAX(s.day)::text FROM leaderboard_daily_stats s WHERE s.member_id=m.id) last_day,
+      (SELECT COUNT(*)::int FROM leaderboard_daily_stats s WHERE s.member_id=m.id) stats_days
+      FROM leaderboard_members m
+      WHERE (m.created_at AT TIME ZONE 'Asia/Shanghai')::date <= $1::date
+        AND NOT EXISTS (SELECT 1 FROM leaderboard_daily_stats s WHERE s.member_id=m.id AND s.day=$1::date)
+      ORDER BY last_seen_at DESC NULLS LAST,m.nickname
+      LIMIT 200`, [day]);
+    const counted = await pool.query(`SELECT COUNT(*)::int members FROM leaderboard_members m
+      WHERE (m.created_at AT TIME ZONE 'Asia/Shanghai')::date <= $1::date`, [day]);
+    const recorded = await pool.query(`SELECT COUNT(DISTINCT s.member_id)::int recorded FROM leaderboard_daily_stats s
+      JOIN leaderboard_members m ON m.id=s.member_id
+      WHERE s.day=$1::date AND (m.created_at AT TIME ZONE 'Asia/Shanghai')::date <= $1::date`, [day]);
+    const members = Number(counted.rows[0].members);
+    const recordedCount = Number(recorded.rows[0].recorded);
+    return {
+      day,
+      members,
+      recorded: recordedCount,
+      // The list is capped; the total keeps "missing N" honest when that cap is hit.
+      missing_total: Math.max(0, members - recordedCount),
+      missing: missing.rows.map(row => ({
+        id: row.id, nickname: row.nickname, role: row.role, created_at: row.created_at,
+        last_seen_at: row.last_seen_at ?? null, last_day: row.last_day ?? null, stats_days: Number(row.stats_days)
+      }))
+    };
+  });
+
   app.get('/admin/api/members', {
     schema: { querystring: { type: 'object', additionalProperties: false, properties: { query: { type: 'string', maxLength: 64 }, page: { type: 'integer', minimum: 1, maximum: 100_000, default: 1 }, limit: { type: 'integer', minimum: 1, maximum: 200, default: 20 } } } }
   }, async (request, reply) => {
@@ -306,7 +356,7 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
     const search = query.trim().replace(/[\\%_]/g, value => `\\${value}`);
     const today = shanghaiDate(0);
     const week = periodBounds('week');
-    const counted = await pool.query("SELECT COUNT(*)::int total FROM leaderboard_members m WHERE ($1='' OR m.nickname ILIKE '%'||$1||'%')", [search]);
+    const counted = await pool.query("SELECT COUNT(*)::int total FROM leaderboard_members m WHERE ($1='' OR m.nickname ILIKE '%'||$1||'%' OR m.id ILIKE '%'||$1||'%')", [search]);
     const total = Number(counted.rows[0].total);
     const pages = Math.max(1, Math.ceil(total / limit));
     const currentPage = Math.min(page, pages);
@@ -323,7 +373,7 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
       MIN(s.day)::text first_day,MAX(s.day)::text last_day,
       COUNT(s.day)::int stats_days
       FROM leaderboard_members m LEFT JOIN leaderboard_daily_stats s ON s.member_id=m.id
-      WHERE ($4='' OR m.nickname ILIKE '%'||$4||'%')
+      WHERE ($4='' OR m.nickname ILIKE '%'||$4||'%' OR m.id ILIKE '%'||$4||'%')
       GROUP BY m.id
       ORDER BY COALESCE(MAX(s.updated_at),m.created_at) DESC
       LIMIT $5 OFFSET $6`, [today, week.start, week.end, search, limit, offset]);
