@@ -78,6 +78,47 @@ const roleLabel=role=>roleLabels[role]||'其他';
 const compact=new Intl.NumberFormat('zh-CN',{notation:'compact',maximumFractionDigits:1});
 const formatCompact=value=>value?compact.format(value):'0';
 const formatDay=value=>{if(!value)return '—';const parts=String(value).split('-');return parts.length===3?parts[1]+'-'+parts[2]:String(value);};
+const todayShanghai=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+
+/* ---------------- chart tooltip ---------------- */
+let hud=null;
+const hudTooltip=()=>{if(hud)return hud;hud=document.createElement('div');hud.className='hud-tooltip';hud.setAttribute('role','tooltip');hud.hidden=true;document.body.append(hud);return hud;};
+const pointLabel=(day,keyboard,mouse)=>'<span class="hud-day">'+formatDay(day)+'</span><span class="hud-count">键 '+formatCount(keyboard)+' · 鼠 '+formatCount(mouse)+'</span>';
+const positionTooltip=(node,el,event)=>{const rect=el.getBoundingClientRect();let x=event?event.clientX:rect.left+rect.width/2;let y=event?event.clientY:rect.top;node.style.left='0';node.style.top='0';const nw=node.offsetWidth,nh=node.offsetHeight,gap=12;x=Math.min(Math.max(x+gap,8),window.innerWidth-nw-8);y=Math.max(8,Math.min(y-nh-gap,window.innerHeight-nh-8));node.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px)';};
+const bindChartTooltip=container=>{
+  const node=hudTooltip();let active=null;
+  const show=el=>{if(!el||!el.dataset.pointDay)return;active=el;el.classList.add('hover');node.innerHTML=pointLabel(el.dataset.pointDay,Number(el.dataset.pointKeyboard),Number(el.dataset.pointMouse));node.hidden=false;positionTooltip(node,el);};
+  const hide=()=>{if(active)active.classList.remove('hover');active=null;node.hidden=true;};
+  container.addEventListener('pointerover',event=>{const el=event.target.closest('[data-point-day]');if(el)show(el);});
+  container.addEventListener('pointermove',event=>{const el=event.target.closest('[data-point-day]');if(!el)return;if(el!==active)show(el);positionTooltip(node,el,event);});
+  container.addEventListener('pointerout',event=>{const el=event.target.closest('[data-point-day]');if(!el||el===active)hide();});
+  container.addEventListener('focusin',event=>{const el=event.target.closest('[data-point-day]');if(el)show(el);});
+  container.addEventListener('focusout',event=>{const el=event.target.closest('[data-point-day]');if(el)hide();});
+};
+const markPoint=(el,day,keyboard,mouse)=>{el.dataset.pointDay=day;el.dataset.pointKeyboard=String(keyboard);el.dataset.pointMouse=String(mouse);el.tabIndex=0;el.setAttribute('role','img');el.setAttribute('aria-label',day+' 键 '+formatCount(keyboard)+' 鼠 '+formatCount(mouse));};
+
+/* ---------------- date range filter ---------------- */
+const createRangeFilter=(onChange,initialDays)=>{
+  const wrap=document.createElement('div');wrap.className='range-filter';
+  const selectWrap=document.createElement('span');selectWrap.className='select-wrap';
+  const select=document.createElement('select');select.setAttribute('aria-label','日期范围');
+  for(const [value,label] of [['7','近 7 天'],['14','近 14 天'],['30','近 30 天'],['90','近 90 天'],['custom','自定义范围']]){const option=document.createElement('option');option.value=value;option.textContent=label;select.append(option);}
+  selectWrap.append(select);wrap.append(selectWrap);
+  const start=document.createElement('input');start.type='date';start.className='input range-date';start.setAttribute('aria-label','开始日期');start.max=todayShanghai();start.hidden=true;
+  const sep=document.createElement('span');sep.className='range-sep';sep.textContent='→';sep.hidden=true;
+  const end=document.createElement('input');end.type='date';end.className='input range-date';end.setAttribute('aria-label','结束日期');end.max=todayShanghai();end.hidden=true;
+  const apply=document.createElement('button');apply.type='button';apply.className='btn sm range-apply';apply.textContent='应用';apply.hidden=true;
+  wrap.append(start,sep,end,apply);
+  const sync=()=>{const custom=select.value==='custom';start.hidden=sep.hidden=end.hidden=apply.hidden=!custom;if(!custom){start.value='';end.value='';}};
+  const emit=()=>onChange();
+  select.value=String(initialDays);
+  select.addEventListener('change',()=>{sync();if(select.value!=='custom')emit();});
+  apply.addEventListener('click',()=>{if(!start.value||!end.value){toast('请选择开始和结束日期',true);return;}if(start.value>end.value){toast('开始日期不能晚于结束日期',true);return;}emit();});
+  const maybeEmit=()=>{if(start.value&&end.value&&start.value<=end.value)emit();};
+  start.addEventListener('change',maybeEmit);end.addEventListener('change',maybeEmit);
+  sync();
+  return {el:wrap,query:()=>select.value==='custom'?'start='+encodeURIComponent(start.value)+'&end='+encodeURIComponent(end.value):'days='+select.value,reset:()=>{select.value=String(initialDays);sync();}};
+};
 const showLogin=()=>{$('login').hidden=false;$('app-shell').hidden=true;$('view-member').hidden=true;$('revoke-dialog').hidden=true;$('password').focus();};
 const showDashboard=()=>{$('login').hidden=true;$('app-shell').hidden=false;};
 const handleError=error=>{if(error.status===401)showLogin();else toast(error.message,true);};
@@ -104,7 +145,7 @@ function showView(name){
 function statCard(label,value,hint,split){const card=document.createElement('div');card.className='kpi';const name=document.createElement('span');name.textContent=label;const number=document.createElement('strong');number.textContent=value;card.append(name,number);if(hint){const small=document.createElement('small');small.textContent=hint;card.append(small);}if(split&&split[0]+split[1]>0){const bar=document.createElement('div');bar.className='split';const share=split[0]/(split[0]+split[1]);const key=document.createElement('i');key.className='k';key.style.width=(share*100).toFixed(2)+'%';const mouse=document.createElement('i');mouse.className='m';mouse.style.width=((1-share)*100).toFixed(2)+'%';bar.append(key,mouse);bar.title='键 '+formatCount(split[0])+' · 鼠 '+formatCount(split[1]);card.append(bar);}return card;}
 async function loadOverview(){
   try{
-    const data=await api('/admin/api/overview');
+    const data=await api('/admin/api/overview?'+overviewFilter.query());
     const cards=$('overview-kpis');cards.replaceChildren(
       statCard('成员总数',formatCount(data.members),'今日活跃 '+formatCount(data.active_today)+' 位'),
       statCard('今日交互次数',formatCount(data.today_keyboard+data.today_mouse),'键 '+formatCompact(data.today_keyboard)+' · 鼠 '+formatCompact(data.today_mouse),[data.today_keyboard,data.today_mouse]),
@@ -113,6 +154,7 @@ async function loadOverview(){
       statCard('可用邀请码',formatCount(data.invitations.active)+' 张','剩余 '+formatCount(data.invitations.remaining_slots)+' 个名额')
     );
     renderChart(data.days);
+    renderSync(data.sync_days);
     const recent=await api('/admin/api/members?limit=10');
     const body=$('recent-members');body.replaceChildren();
     for(const member of recent.members){
@@ -136,15 +178,14 @@ function renderChart(days){
     const bar=document.createElement('div');bar.className='bar';
     const total=day.keyboard+day.mouse;
     bar.style.height=(total/peak*100)+'%';
-    bar.title=day.day+' · 键 '+formatCount(day.keyboard)+' · 鼠 '+formatCount(day.mouse);
     const mouse=document.createElement('i');mouse.className='seg mouse';mouse.style.height=(total?day.mouse/total*100:0)+'%';
     const key=document.createElement('i');key.className='seg key';key.style.height=(total?day.keyboard/total*100:100)+'%';
     bar.append(mouse,key);
     const value=document.createElement('span');value.className='chart-value';value.textContent=formatCompact(total);
     const label=document.createElement('span');label.className='lab';label.textContent=formatDay(day.day);
+    markPoint(col,day.day,day.keyboard,day.mouse);
     col.append(bar,value,label);plot.append(col);
   }
-  renderSync(days);
 }
 function renderSync(days){
   const strip=$('sync-strip');strip.replaceChildren();
@@ -266,7 +307,8 @@ function renderPager(){
 /* ---------------- member detail ---------------- */
 async function openMember(id,trigger){
   try{
-    const [detail,candidates]=await Promise.all([api('/admin/api/members/'+encodeURIComponent(id)),api('/admin/api/members?limit=200')]);
+    detailFilter.reset();
+    const [detail,candidates]=await Promise.all([api('/admin/api/members/'+encodeURIComponent(id)+'?'+detailFilter.query()),api('/admin/api/members?limit=200')]);
     detailData=detail;detailTrigger=trigger;mergeCandidates=candidates.members;
     renderDetail();showTab('info');
     for(const key of Object.keys(views))$('view-'+key).hidden=true;
@@ -296,14 +338,14 @@ function setEditing(on){
 function renderTrend(days){
   const box=$('detail-trend'),foot=$('detail-trend-foot');
   box.replaceChildren();
-  const series=days.slice(0,30).slice().reverse();
+  const series=days.slice().reverse();
   box.style.setProperty('--cols',String(Math.max(series.length,1)));
   const peak=Math.max(1,...series.map(day=>day.keyboard+day.mouse));
   for(const day of series){
     const total=day.keyboard+day.mouse;
     const col=document.createElement('div');col.className='tcol';
     col.style.height=Math.max(total?4:2,Math.round(total/peak*100))+'%';
-    col.title=day.day+' · 键 '+formatCount(day.keyboard)+' · 鼠 '+formatCount(day.mouse);
+    markPoint(col,day.day,day.keyboard,day.mouse);
     const mouse=document.createElement('i');mouse.className='m';mouse.style.height=(total?day.mouse/total*100:0)+'%';
     const key=document.createElement('i');key.className='k';key.style.height=(total?day.keyboard/total*100:100)+'%';
     col.append(mouse,key);box.append(col);
@@ -451,7 +493,7 @@ async function dropDevice(id,button){
 }
 async function refreshDetail(){
   if(!detailData)return;
-  try{detailData=await api('/admin/api/members/'+encodeURIComponent(detailData.member.id));renderDetail();}
+  try{detailData=await api('/admin/api/members/'+encodeURIComponent(detailData.member.id)+'?'+detailFilter.query());renderDetail();}
   catch(error){toast(error.message,true);}
 }
 const recoveryLabel='重新生成恢复码';
@@ -558,6 +600,12 @@ document.addEventListener('keydown',event=>{
   if(event.target instanceof Element&&event.target.closest('select'))return;
   closeDetail();
 });
+const overviewFilter=createRangeFilter(()=>{if(view==='overview')loadOverview();},7);
+$('overview-range').append(overviewFilter.el);
+const detailFilter=createRangeFilter(()=>{if(detailData)refreshDetail();},30);
+$('detail-range').append(detailFilter.el);
+bindChartTooltip($('chart'));
+bindChartTooltip($('detail-trend'));
 showDashboard();showView('overview');
 api('/admin/api/overview').catch(handleError);`;
 
@@ -646,6 +694,15 @@ body[data-view=member] .tb-title{display:none}
 .panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:14px 16px}
 .panel-head h2,.panel-head h3{margin:0;font-size:14px;line-height:1.4;font-weight:600}
 .panel-head p{margin:3px 0 0;color:var(--muted);font-size:12px;line-height:1.6}
+.panel-tools{display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap}
+.range-filter{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.range-filter .select-wrap{min-width:112px}
+.range-filter .range-date{width:auto;min-height:32px;padding:0 8px;font-size:12px}
+.range-filter .range-sep{color:var(--muted);font-size:12px}
+.range-filter .range-apply{min-height:32px;padding:5px 12px}
+.hud-tooltip{position:fixed;left:0;top:0;z-index:60;pointer-events:none;display:grid;gap:2px;padding:7px 10px;border:1px solid var(--control);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-2);font-size:12px;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}
+.hud-tooltip .hud-day{font-weight:600}
+.hud-tooltip .hud-count{color:var(--muted)}
 .grid-2{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:18px;align-items:start}
 .overview-grid{align-items:start}
 .stack{display:grid;gap:18px;align-content:start}
@@ -665,7 +722,8 @@ body[data-view=member] .tb-title{display:none}
 .chart-plot{position:relative;display:grid;grid-template-columns:repeat(var(--cols,7),minmax(0,1fr));height:168px;align-items:end;border-bottom:1px solid var(--line);background-image:repeating-linear-gradient(to top,var(--line-2) 0 1px,transparent 1px 42px)}
 .chart .col{position:relative;height:100%;display:flex;align-items:flex-end;justify-content:center}
 .chart .bar{position:relative;width:min(62%,40px);min-height:2px;display:flex;flex-direction:column;justify-content:flex-end;border-radius:4px 4px 0 0;overflow:hidden;transition:filter .12s}
-.chart .col:hover .bar{filter:brightness(1.06) saturate(1.1)}
+.chart .col:hover .bar,.chart .col.hover .bar{filter:brightness(1.08) saturate(1.15)}
+.chart .col.hover .lab{color:var(--brand-hover);font-weight:600}
 .chart .seg{display:block;width:100%}
 .chart .seg.key{background:var(--key)}
 .chart .seg.mouse{background:var(--mouse)}
@@ -813,6 +871,7 @@ th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
 .trend .tcol i{display:block;width:100%}
 .trend .tcol .k{background:var(--key)}
 .trend .tcol .m{background:var(--mouse)}
+.trend .tcol.hover{filter:brightness(1.18) saturate(1.2)}
 .trend-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 16px 12px;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
 .mode-note{margin:3px 0 0;color:var(--muted);font-size:12px}
 .mode-note.warn{color:var(--warn);font-weight:500}
@@ -976,7 +1035,7 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 <div id="overview-kpis" class="kpis"></div>
 <div class="grid-2 overview-grid">
 <div class="stack">
-<section class="panel"><div class="panel-head"><div><h2>最近 7 天活动</h2><p id="chart-note">每日键盘与鼠标次数，柱体按占比分段</p></div><div class="legend"><span><i class="k"></i>键盘</span><span><i class="m"></i>鼠标</span></div></div><div id="chart" class="chart"></div></section>
+<section class="panel"><div class="panel-head"><div><h2>活动趋势</h2><p id="chart-note">每日键盘与鼠标次数，柱体按占比分段</p></div><div class="panel-tools"><div id="overview-range"></div><div class="legend"><span><i class="k"></i>键盘</span><span><i class="m"></i>鼠标</span></div></div></div><div id="chart" class="chart"></div></section>
 <section class="panel"><div class="panel-head"><div><h2>上传状态</h2><p>近 7 天每天是否有数据，缺失通常意味着成员当天没有上传</p></div></div><div id="sync-strip" class="sync-strip"></div><p id="sync-facts" class="sync-facts"></p></section>
 </div>
 <section class="panel"><div class="panel-head"><div><h2>最近同步的成员</h2><p>按最近一次上传时间排序</p></div></div><div class="table-wrap recent-table"><table><thead><tr><th>成员</th><th class="num">今日</th><th>最后同步</th></tr></thead><tbody id="recent-members"></tbody></table><div id="recent-empty" class="empty" hidden>还没有成员同步数据。</div></div></section>
@@ -1004,7 +1063,7 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 <div class="tabs" role="tablist" aria-label="成员详情"><button type="button" role="tab" data-tab="info" aria-selected="true" id="detail-tab-info" aria-controls="detail-panel-info">基本信息</button><button type="button" role="tab" data-tab="days" aria-selected="false" id="detail-tab-days" aria-controls="detail-panel-days" tabindex="-1">每日记录<span class="count" id="tab-days-count">0</span></button><button type="button" role="tab" data-tab="security" aria-selected="false" id="detail-tab-security" aria-controls="detail-panel-security" tabindex="-1">设备与安全<span class="count" id="tab-devices-count">0</span></button><button type="button" role="tab" data-tab="merge" aria-selected="false" id="detail-tab-merge" aria-controls="detail-panel-merge" tabindex="-1">账号合并</button></div>
 <div data-panel="info" id="detail-panel-info" role="tabpanel" aria-labelledby="detail-tab-info"><div id="detail-stats" class="stat-row"></div>
 <div class="detail-stack">
-<section class="panel"><div class="panel-head"><div><h3>最近 30 天活动</h3><p>每日键盘与鼠标次数，按时间从左到右</p></div><div class="legend"><span><i class="k"></i>键盘</span><span><i class="m"></i>鼠标</span></div></div><div id="detail-trend" class="trend"></div><div id="detail-trend-axis" class="trend-axis"></div><div id="detail-trend-foot" class="trend-foot"></div></section>
+<section class="panel"><div class="panel-head"><div><h3>活动趋势</h3><p>每日键盘与鼠标次数，按时间从左到右</p></div><div class="panel-tools"><div id="detail-range"></div><div class="legend"><span><i class="k"></i>键盘</span><span><i class="m"></i>鼠标</span></div></div></div><div id="detail-trend" class="trend"></div><div id="detail-trend-axis" class="trend-axis"></div><div id="detail-trend-foot" class="trend-foot"></div></section>
 <div class="grid-2 detail-split">
 <section class="panel"><div class="panel-head"><div><h3>账号信息</h3><p>数据以成员客户端上传为准</p></div></div><dl id="detail-info" class="facts"></dl></section>
 <section class="panel"><div class="panel-head"><div><h3>已登录设备</h3><p>最近使用的 3 台</p></div><button id="detail-devices-more" class="btn sm" type="button">全部</button></div><ul id="detail-devices-quick" class="devlist"></ul></section>

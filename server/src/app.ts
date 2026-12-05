@@ -5,7 +5,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ADMIN_APP_JS, ADMIN_HTML, cookieValue, createAdminSession, generateInviteCode, verifyAdminSession, verifyPassword } from './admin';
 import { pool } from './db';
-import { MAX_DAILY_COUNT, activityRange, allowedUploadDates, assertInvite, assertRecoveryCode, assertWebp, defaultAvatar, generateRecoveryCodes, hashSecret, normalizeDays, normalizeNickname, normalizeRole, periodBounds, shanghaiDate } from './domain';
+import { MAX_DAILY_COUNT, activityRange, allowedUploadDates, assertInvite, assertRecoveryCode, assertWebp, defaultAvatar, generateRecoveryCodes, hashSecret, isValidDay, normalizeDays, normalizeNickname, normalizeRole, periodBounds, shanghaiDate } from './domain';
 
 const avatarRoot = process.env.AVATAR_ROOT || join(process.cwd(), 'avatars');
 const updateRoot = () => process.env.UPDATE_ROOT || join(process.cwd(), 'updates');
@@ -22,6 +22,19 @@ type RemoveFile = (path: string, options: { force: boolean }) => Promise<void>;
 const avatarFilePattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp$/;
 function avatarFilePath(file: string): string | undefined {
   return avatarFilePattern.test(file) ? join(avatarRoot, file) : undefined;
+}
+
+// Resolve a date range from an admin query: either an explicit start/end pair or a
+// trailing `days` count (quick ranges). Caps custom spans at 90 days to match activityRange.
+function resolveDayRange(query: { days?: number; start?: string; end?: string }, defaultDays: number): { start: string; end: string } | null {
+  const { days, start, end } = query;
+  if (start !== undefined || end !== undefined) {
+    if (start === undefined || end === undefined || !isValidDay(start) || !isValidDay(end) || start > end) return null;
+    const spanMs = new Date(`${end}T00:00:00Z`).getTime() - new Date(`${start}T00:00:00Z`).getTime();
+    if (spanMs / 86_400_000 + 1 > 90) return null;
+    return { start, end };
+  }
+  return activityRange(days ?? defaultDays);
 }
 
 export class FixedWindowLimiter {
@@ -228,11 +241,14 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
     return { ok: true };
   });
 
-  app.get('/admin/api/overview', async (request, reply) => {
+  app.get('/admin/api/overview', {
+    schema: { querystring: { type: 'object', additionalProperties: false, properties: { days: { type: 'integer', minimum: 1, maximum: 90 }, start: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, end: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } } } }
+  }, async (request, reply) => {
     if (!requireAdmin(request, reply)) return;
     const today = shanghaiDate(0);
     const week = periodBounds('week');
-    const windowStart = shanghaiDate(-6);
+    const range = resolveDayRange(request.query as { days?: number; start?: string; end?: string }, 7);
+    if (!range) return fail(reply, 400, 'invalid_range', 'Invalid date range (start<=end, max 90 days)');
     const members = await pool.query(`SELECT COUNT(*)::int members,COUNT(DISTINCT s.member_id)::int active_today
       FROM leaderboard_members m LEFT JOIN leaderboard_daily_stats s ON s.member_id=m.id AND s.day=$1`, [today]);
     const totals = await pool.query(`SELECT COALESCE(SUM(keyboard),0)::text all_keyboard,COALESCE(SUM(mouse),0)::text all_mouse,
@@ -240,14 +256,29 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
       COALESCE(SUM(keyboard) FILTER (WHERE day BETWEEN $2 AND $3),0)::text week_keyboard,COALESCE(SUM(mouse) FILTER (WHERE day BETWEEN $2 AND $3),0)::text week_mouse
       FROM leaderboard_daily_stats`, [today, week.start, week.end]);
     const recent = await pool.query(`SELECT day::text AS day,SUM(keyboard)::text keyboard,SUM(mouse)::text mouse
-      FROM leaderboard_daily_stats WHERE day BETWEEN $1 AND $2 GROUP BY day`, [windowStart, today]);
+      FROM leaderboard_daily_stats WHERE day BETWEEN $1 AND $2 GROUP BY day`, [range.start, range.end]);
     const counts = new Map<string, { keyboard: number; mouse: number }>();
     for (const row of recent.rows) counts.set(row.day, { keyboard: Number(row.keyboard), mouse: Number(row.mouse) });
     const days: { day: string; keyboard: number; mouse: number }[] = [];
-    for (let offset = 6; offset >= 0; offset -= 1) {
-      const day = shanghaiDate(-offset);
+    const cursor = new Date(`${range.start}T00:00:00Z`);
+    const endDate = new Date(`${range.end}T00:00:00Z`);
+    while (cursor <= endDate) {
+      const day = cursor.toISOString().slice(0, 10);
       const value = counts.get(day);
       days.push({ day, keyboard: value?.keyboard ?? 0, mouse: value?.mouse ?? 0 });
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+    // The upload-status strip stays fixed to the last 7 days regardless of chart range.
+    const syncStart = shanghaiDate(-6);
+    const syncRecent = await pool.query(`SELECT day::text AS day,SUM(keyboard)::text keyboard,SUM(mouse)::text mouse
+      FROM leaderboard_daily_stats WHERE day BETWEEN $1 AND $2 GROUP BY day`, [syncStart, today]);
+    const syncCounts = new Map<string, { keyboard: number; mouse: number }>();
+    for (const row of syncRecent.rows) syncCounts.set(row.day, { keyboard: Number(row.keyboard), mouse: Number(row.mouse) });
+    const sync_days: { day: string; keyboard: number; mouse: number }[] = [];
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      const day = shanghaiDate(-offset);
+      const value = syncCounts.get(day);
+      sync_days.push({ day, keyboard: value?.keyboard ?? 0, mouse: value?.mouse ?? 0 });
     }
     const invites = await pool.query(`SELECT COUNT(*) FILTER (WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW()) AND uses<max_uses)::int active,
       COALESCE(SUM(GREATEST(0,max_uses-uses)) FILTER (WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW())),0)::text remaining_slots
@@ -262,7 +293,8 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
       all_keyboard: Number(sums.all_keyboard), all_mouse: Number(sums.all_mouse),
       today_keyboard: Number(sums.today_keyboard), today_mouse: Number(sums.today_mouse),
       week_keyboard: Number(sums.week_keyboard), week_mouse: Number(sums.week_mouse),
-      days
+      days,
+      sync_days
     };
   });
 
@@ -317,15 +349,15 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
   app.get('/admin/api/members/:id', {
     schema: {
       params: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', pattern: '^[0-9a-f-]{36}$' } } },
-      querystring: { type: 'object', additionalProperties: false, properties: { days: { type: 'integer', minimum: 1, maximum: 90, default: 30 } } }
+      querystring: { type: 'object', additionalProperties: false, properties: { days: { type: 'integer', minimum: 1, maximum: 90 }, start: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, end: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } } }
     }
   }, async (request, reply) => {
     if (!requireAdmin(request, reply)) return;
     const { id } = request.params as { id: string };
-    const days = (request.query as { days?: number }).days ?? 30;
+    const range = resolveDayRange(request.query as { days?: number; start?: string; end?: string }, 30);
+    if (!range) return fail(reply, 400, 'invalid_range', 'Invalid date range (start<=end, max 90 days)');
     const member = await pool.query('SELECT id,nickname,role,activity_visible,created_at,updated_at,invitation_id,(avatar_file IS NOT NULL) has_avatar,COALESCE(cardinality(recovery_codes_hash),0)::int recovery_codes FROM leaderboard_members WHERE id=$1', [id]);
     if (!member.rows[0]) return fail(reply, 404, 'not_found', 'Member not found');
-    const range = activityRange(days);
     const stats = await pool.query('SELECT day::text AS day,keyboard,mouse,updated_at FROM leaderboard_daily_stats WHERE member_id=$1 AND day BETWEEN $2 AND $3 ORDER BY day DESC', [id, range.start, range.end]);
     const devices = await pool.query('SELECT id,name,created_at,last_seen_at FROM leaderboard_devices WHERE member_id=$1 ORDER BY created_at ASC', [id]);
     const totals = await pool.query('SELECT COALESCE(SUM(keyboard),0)::text keyboard,COALESCE(SUM(mouse),0)::text mouse,MIN(day)::text first_day,MAX(day)::text last_day,COUNT(*)::int stats_days FROM leaderboard_daily_stats WHERE member_id=$1', [id]);

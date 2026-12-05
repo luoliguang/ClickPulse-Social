@@ -175,6 +175,74 @@ test('admin overview sums daily totals and fills missing days', async () => {
   }
 });
 
+test('admin overview accepts a date range and keeps the upload strip at 7 days', async () => {
+  const env = withAdminEnv();
+  const originalQuery = pool.query.bind(pool);
+  const today = shanghaiDate(0);
+  const dayRanges: unknown[][] = [];
+  try {
+    (pool as any).query = async (sql: string, values: unknown[] = []) => {
+      if (sql.includes('COUNT(DISTINCT s.member_id)')) return { rows: [{ members: 4, active_today: 3 }] };
+      if (sql.includes('all_keyboard')) return { rows: [{ all_keyboard: '0', all_mouse: '0', today_keyboard: '0', today_mouse: '0', week_keyboard: '0', week_mouse: '0' }] };
+      if (sql.includes('GROUP BY day')) { dayRanges.push(values); return { rows: [] }; }
+      if (sql.includes('FROM leaderboard_invitations')) return { rows: [{ active: 0, remaining_slots: '0' }] };
+      throw new Error('unexpected query ' + sql);
+    };
+    const app = buildApp();
+    const fourteen = await app.inject({ method: 'GET', url: '/admin/api/overview?days=14', headers: env.headers });
+    assert.equal(fourteen.statusCode, 200);
+    assert.equal(fourteen.json().days.length, 14);
+    assert.equal(fourteen.json().sync_days.length, 7);
+    assert.equal(fourteen.json().sync_days[6].day, today);
+
+    const customStart = shanghaiDate(-20), customEnd = shanghaiDate(-3);
+    const custom = await app.inject({ method: 'GET', url: `/admin/api/overview?start=${customStart}&end=${customEnd}`, headers: env.headers });
+    assert.equal(custom.statusCode, 200);
+    assert.equal(custom.json().days.length, 18);
+    assert.deepEqual(dayRanges[2], [customStart, customEnd]);
+
+    const invalid = await app.inject({ method: 'GET', url: `/admin/api/overview?start=${today}&end=${shanghaiDate(-1)}`, headers: env.headers });
+    assert.equal(invalid.statusCode, 400);
+    assert.equal(invalid.json().error.code, 'invalid_range');
+    await app.close();
+  } finally {
+    (pool as any).query = originalQuery;
+    env.restore();
+  }
+});
+
+test('admin member detail accepts a custom date range and rejects spans over 90 days', async () => {
+  const env = withAdminEnv();
+  const originalQuery = pool.query.bind(pool);
+  const memberId = '11111111-1111-4111-8111-111111111111';
+  let statsValues: unknown[] = [];
+  try {
+    (pool as any).query = async (sql: string, values: unknown[] = []) => {
+      if (sql.includes('SELECT id,nickname,role,activity_visible')) return { rows: [{ id: memberId, nickname: 'Luo', role: 'other', activity_visible: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', invitation_id: null, has_avatar: false, recovery_codes: 0 }] };
+      if (sql.includes('AND day BETWEEN')) { statsValues = values; return { rows: [] }; }
+      if (sql.includes('FROM leaderboard_devices')) return { rows: [] };
+      if (sql.includes('COALESCE(SUM(keyboard)')) return { rows: [{ keyboard: '0', mouse: '0', first_day: null, last_day: null, stats_days: 0 }] };
+      throw new Error('unexpected query ' + sql);
+    };
+    const app = buildApp();
+    const start = shanghaiDate(-40), end = shanghaiDate(-2);
+    const response = await app.inject({ method: 'GET', url: `/admin/api/members/${memberId}?start=${start}&end=${end}`, headers: env.headers });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().start_day, start);
+    assert.equal(response.json().end_day, end);
+    assert.equal(statsValues[0], memberId);
+    assert.equal(statsValues[1], start);
+    assert.equal(statsValues[2], end);
+    const tooWide = await app.inject({ method: 'GET', url: `/admin/api/members/${memberId}?start=${shanghaiDate(-200)}&end=${shanghaiDate(0)}`, headers: env.headers });
+    assert.equal(tooWide.statusCode, 400);
+    assert.equal(tooWide.json().error.code, 'invalid_range');
+    await app.close();
+  } finally {
+    (pool as any).query = originalQuery;
+    env.restore();
+  }
+});
+
 test('admin daily rewrite stores exact values and rejects impossible dates', async () => {
   const env = withAdminEnv();
   const originalQuery = pool.query.bind(pool);

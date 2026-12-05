@@ -129,6 +129,12 @@ export function activityRange(days: number, now = new Date()): { start: string; 
   return { start: shanghaiDate(-(count - 1), now), end: shanghaiDate(0, now) };
 }
 
+export function isValidDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 const COLORS = ['#2563eb', '#0f766e', '#7c3aed', '#c2410c', '#be123c', '#0369a1'];
 export function defaultAvatar(memberId: string, nickname: string) {
   const digest = createHash('sha256').update(memberId).digest();
