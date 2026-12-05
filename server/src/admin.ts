@@ -660,7 +660,7 @@ button:disabled{cursor:default}
 .mark{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:var(--brand);color:#fff;flex:none;box-shadow:var(--shadow-1)}
 .mark svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .side-brand strong,.login-brand strong{display:block;font-size:14.5px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
-.side-brand div span,.login-brand div span{display:block;margin-top:2px;color:var(--muted);font-size:11px;letter-spacing:.02em}
+.side-brand div span{display:block;margin-top:2px;color:var(--muted);font-size:11px;letter-spacing:.02em}
 .nav{display:grid;gap:4px}
 .nav button{display:flex;align-items:center;gap:10px;min-height:42px;padding:7px 12px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--ink-2);font-size:14px;font-weight:500;text-align:left;white-space:nowrap;transition:background-color .12s,color .12s}
 .nav-icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;color:var(--muted)}
@@ -850,9 +850,17 @@ th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
 .tag{margin-left:6px;padding:1px 6px;border-radius:4px;background:var(--warn-soft);color:var(--warn);font-size:11px;font-weight:500}
 .toast{position:fixed;z-index:40;bottom:20px;right:20px;max-width:min(420px,calc(100% - 32px));margin:0;padding:11px 16px;border-radius:var(--radius-sm);background:var(--ink);color:var(--surface);box-shadow:var(--shadow-2);font-size:13px}
 .toast.error{background:var(--danger);color:var(--danger-fg)}
-.login{width:min(392px,calc(100% - 32px));margin:16vh auto;padding:26px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-1)}
-.login-brand{margin-bottom:20px}
-.login-form{display:grid;gap:14px}
+/* ---------- admin sign-in ---------- */
+.login{display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:24px clamp(16px,5vw,32px);background:radial-gradient(ellipse at 50% 35%,var(--brand-soft),transparent 65%)}
+.login-card{width:min(100%,424px);padding:clamp(24px,6vw,36px);background:var(--surface);border:1px solid var(--line);border-radius:calc(var(--radius) + 4px);box-shadow:var(--shadow-1),var(--shadow-2)}
+.login-brand{display:flex;align-items:center;gap:10px;margin-bottom:24px}
+.login-brand .mark{width:36px;height:36px}
+.login-card h1{margin:0;font-size:clamp(23px,6vw,28px);line-height:1.25;font-weight:600;letter-spacing:-.02em}
+.login-card p{margin:8px 0 24px;color:var(--muted)}
+.login-form{display:grid;gap:16px}
+.login-form .field{gap:8px;font-size:13px}
+.login-form .input{height:44px;font-size:16px}
+.login-form .btn{min-height:44px;font-size:14px;font-weight:600}
 
 /* ---------- member detail ---------- */
 .detail-head{display:grid;gap:14px}
@@ -1038,7 +1046,17 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 }
 </style></head>
 <body>
-<main id="login" class="login" hidden><div class="login-brand"><span class="mark"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></span><div><strong>ClickPulse 管理台</strong><span>排行榜成员与邀请码管理</span></div></div><form id="login-form" class="login-form"><label class="field">管理员密码<input id="password" class="input" type="password" autocomplete="current-password" required maxlength="256"></label><button id="login-button" class="btn primary" type="submit">进入管理台</button></form></main>
+<main id="login" class="login" aria-labelledby="login-title" hidden>
+  <div class="login-card">
+    <div class="login-brand"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></span><strong>ClickPulse</strong></div>
+    <h1 id="login-title">排行榜管理台</h1>
+    <p>登录后可管理成员与邀请码。</p>
+    <form id="login-form" class="login-form">
+      <label class="field" for="password">管理员密码<input id="password" class="input" type="password" autocomplete="current-password" required maxlength="256"></label>
+      <button id="login-button" class="btn primary" type="submit">登录</button>
+    </form>
+  </div>
+</main>
 <div id="app-shell" class="app" hidden>
 <aside class="sidebar">
 <div class="side-brand"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></span><div><strong>ClickPulse</strong><span>排行榜管理台</span></div></div>
