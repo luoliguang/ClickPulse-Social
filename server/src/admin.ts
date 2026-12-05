@@ -130,7 +130,10 @@ const createRangeFilter=(onChange,initialDays)=>{
   sync();
   return {el:wrap,query:()=>select.value==='custom'?'start='+encodeURIComponent(start.value)+'&end='+encodeURIComponent(end.value):'days='+select.value,reset:()=>{select.value=String(initialDays);sync();}};
 };
-const showLogin=()=>{$('login').hidden=false;$('app-shell').hidden=true;$('view-member').hidden=true;$('revoke-dialog').hidden=true;$('password').focus();};
+const loginFailure=error=>error.status===401?'密码不正确，请重新输入。':error.status===429?'尝试次数过多，请稍后再试。':error.status===403?'请从管理台地址重新登录。':'登录失败：'+error.message;
+const clearLoginError=()=>{$('login-error').hidden=true;$('login-error').textContent='';$('password').removeAttribute('aria-invalid');};
+const showLoginError=text=>{$('login-error').textContent=text;$('login-error').hidden=false;$('password').setAttribute('aria-invalid','true');};
+const showLogin=()=>{$('login').hidden=false;$('app-shell').hidden=true;$('view-member').hidden=true;$('revoke-dialog').hidden=true;clearLoginError();$('login-button').disabled=false;$('login-button').textContent='登录';$('login-button').classList.remove('spinning');$('password').focus();};
 const showDashboard=()=>{$('login').hidden=true;$('app-shell').hidden=false;};
 const handleError=error=>{if(error.status===401)showLogin();else toast(error.message,true);};
 
@@ -692,7 +695,17 @@ $('nav-members').addEventListener('click',()=>{showView('members');setHash('',tr
 $('nav-invitations').addEventListener('click',()=>{showView('invitations');setHash('',true);});
 $('refresh').addEventListener('click',()=>{showView(view);setHash('',true);});
 $('logout').addEventListener('click',async()=>{try{await api('/admin/api/session',{method:'DELETE'});}finally{showLogin();}});
-$('login-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('login-button');button.disabled=true;try{await api('/admin/api/session',{method:'POST',body:JSON.stringify({password:$('password').value})});$('password').value='';showDashboard();showView('overview');setHash('',true);}catch(error){toast(error.message,true);}finally{button.disabled=false;}});
+$('login-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=$('login-button'),password=$('password');
+  clearLoginError();button.disabled=true;button.textContent='登录中…';button.classList.add('spinning');
+  try{
+    await api('/admin/api/session',{method:'POST',body:JSON.stringify({password:password.value})});
+    password.value='';showDashboard();showView('overview');setHash('',true);
+  }catch(error){showLoginError(loginFailure(error));password.focus();password.select();}
+  finally{button.disabled=false;button.textContent='登录';button.classList.remove('spinning');}
+});
+$('password').addEventListener('input',()=>{if(!$('login-error').hidden)clearLoginError();});
 $('generate-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('generate-button');button.disabled=true;button.textContent='生成中…';try{const data=await api('/admin/api/invitations',{method:'POST',body:JSON.stringify({max_uses:Number($('max-uses').value),valid_days:Number($('valid-days').value),count:Number($('count').value)})});showCodes(data.codes);toast('邀请码已生成。原始邀请码只显示这一次，请立即保存。');await loadInvitations();}catch(error){toast(error.message,true);}finally{button.disabled=false;button.textContent='生成邀请码';}});
 $('revoke-cancel').addEventListener('click',closeRevoke);
 $('revoke-close').addEventListener('click',closeRevoke);
@@ -1004,16 +1017,29 @@ th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
 .toast{position:fixed;z-index:40;bottom:20px;right:20px;max-width:min(420px,calc(100% - 32px));margin:0;padding:11px 16px;border-radius:var(--radius-sm);background:var(--ink);color:var(--surface);box-shadow:var(--shadow-2);font-size:13px}
 .toast.error{background:var(--danger);color:var(--danger-fg)}
 /* ---------- admin sign-in ---------- */
-.login{display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:24px clamp(16px,5vw,32px);background:radial-gradient(ellipse at 50% 35%,var(--brand-soft),transparent 65%)}
-.login-card{width:min(100%,424px);padding:clamp(24px,6vw,36px);background:var(--surface);border:1px solid var(--line);border-radius:calc(var(--radius) + 4px);box-shadow:var(--shadow-1),var(--shadow-2)}
-.login-brand{display:flex;align-items:center;gap:10px;margin-bottom:24px}
-.login-brand .mark{width:36px;height:36px}
-.login-card h1{margin:0;font-size:clamp(23px,6vw,28px);line-height:1.25;font-weight:600;letter-spacing:-.02em}
-.login-card p{margin:8px 0 24px;color:var(--muted)}
-.login-form{display:grid;gap:16px}
-.login-form .field{gap:8px;font-size:13px}
+.login{display:grid;grid-template-columns:minmax(260px,.62fr) minmax(360px,1fr);min-height:100vh;min-height:100dvh;background:var(--surface)}
+.login-aside{display:flex;flex-direction:column;gap:40px;padding:clamp(22px,3.2vw,40px);background:var(--surface-3);border-right:1px solid var(--line)}
+.login-brand{display:flex;align-items:center;gap:10px}
+.login-brand .mark{width:34px;height:34px;box-shadow:none}
+.login-brand strong{display:block;font-size:14.5px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
+.login-brand div span{display:block;margin-top:2px;color:var(--muted);font-size:11.5px;letter-spacing:.02em}
+.login-brief{max-width:20em}
+.login-eyebrow{margin:0 0 10px;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.14em}
+.login-lead{margin:0;color:var(--ink);font-size:clamp(16px,1.6vw,18px);font-weight:500;line-height:1.55;letter-spacing:-.01em;word-break:keep-all;text-wrap:pretty}
+.login-scope{display:grid;margin:22px 0 0;padding:0;border-top:1px solid var(--line);list-style:none}
+.login-scope li{display:grid;grid-template-columns:3.4em minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line-2);color:var(--muted);font-size:12.5px;line-height:1.5}
+.login-scope b{color:var(--ink-2);font-weight:600}
+.login-foot{margin:auto 0 0;color:var(--muted);font-size:11.5px}
+.login-main{display:grid;place-content:center;padding:clamp(28px,4vw,56px)}
+.login-form{display:grid;gap:14px;width:min(100%,384px)}
+.login-form h1{margin:0;font-size:clamp(22px,2.4vw,26px);line-height:1.3;font-weight:600;letter-spacing:-.02em}
+.login-hint{margin:-2px 0 4px;color:var(--muted);font-size:13px;line-height:1.6}
+.login-form .field{gap:7px;font-size:13px}
 .login-form .input{height:44px;font-size:16px}
-.login-form .btn{min-height:44px;font-size:14px;font-weight:600}
+.login-form .input[aria-invalid="true"]{border-color:var(--danger);box-shadow:0 0 0 3px var(--danger-soft)}
+.login-form .btn{width:100%;min-height:44px;font-size:14px;font-weight:600}
+.login-error{display:flex;gap:8px;margin:0;color:var(--danger);font-size:12.5px;line-height:1.55}
+.login-error::before{content:"!";display:grid;place-items:center;flex:none;width:15px;height:15px;margin-top:2px;border:1.5px solid currentColor;border-radius:50%;font-size:10px;font-weight:700;line-height:1}
 
 /* ---------- member detail ---------- */
 .detail-head{display:grid;gap:14px}
@@ -1150,6 +1176,12 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
   .topbar,.content{padding-inline:16px}
   .detail-actions{margin-left:0;width:100%}
 }
+@media(max-width:860px){
+  .login{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .login-aside{display:grid;gap:0;padding:15px 20px;border-right:0;border-bottom:1px solid var(--line)}
+  .login-brief,.login-foot{display:none}
+  .login-main{place-content:start center;padding:32px 20px 48px}
+}
 @media(max-width:680px){
   .kpi{padding-inline:12px}
   .sync-strip{margin-inline:14px}
@@ -1216,12 +1248,25 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 </style></head>
 <body>
 <main id="login" class="login" aria-labelledby="login-title" hidden>
-  <div class="login-card">
-    <div class="login-brand"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></span><strong>ClickPulse</strong></div>
-    <h1 id="login-title">排行榜管理台</h1>
-    <p>登录后可管理成员与邀请码。</p>
+  <aside class="login-aside">
+    <div class="login-brand"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></span><div><strong>ClickPulse</strong><span>排行榜管理台</span></div></div>
+    <div class="login-brief">
+      <p class="login-eyebrow">管理控制台</p>
+      <p class="login-lead">排行榜、成员与邀请码，都在这里维护。</p>
+      <ul class="login-scope">
+        <li><b>概览</b><span>同步覆盖与交互趋势</span></li>
+        <li><b>成员</b><span>资料、设备与每日统计</span></li>
+        <li><b>邀请码</b><span>签发、停用与用量</span></li>
+      </ul>
+    </div>
+    <p class="login-foot">仅限授权管理员访问</p>
+  </aside>
+  <div class="login-main">
     <form id="login-form" class="login-form">
-      <label class="field" for="password">管理员密码<input id="password" class="input" type="password" autocomplete="current-password" required maxlength="256"></label>
+      <h1 id="login-title">管理员登录</h1>
+      <p id="login-hint" class="login-hint">输入管理员密码继续。连续输错会暂时限制登录。</p>
+      <label class="field" for="password">管理员密码<input id="password" class="input" type="password" autocomplete="current-password" required maxlength="256" aria-describedby="login-hint login-error"></label>
+      <p id="login-error" class="login-error" role="alert" hidden></p>
       <button id="login-button" class="btn primary" type="submit">登录</button>
     </form>
   </div>
