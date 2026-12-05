@@ -63,7 +63,7 @@ snapshot.hourly.forEach((h,i)=>{
 assert.deepEqual(sum(snapshot.hourly),snapshot.windows[3].counts);
 assert.equal(physical.reduce((n,k)=>n+k.count,0), lifetime.keyboard);
 assert.deepEqual(sum(history), lifetime);
-const scripts = ['i18n.js','themes.js','dropdown.js','history.js','keyboard.js','sport.js','app.js','presentation.js'];
+const scripts = ['i18n.js','themes.js','dropdown.js','history.js','keyboard.js','sport.js','share.js','app.js','tooltip.js','presentation.js'];
 const styles = ['style.css','history.css','compact.css','themes.css','dropdown.css','sport.css'];
 const fonts = [['ClickPulse UI','Inter.ttf'],['ClickPulse Sans','NotoSansSC.ttf'],['ClickPulse Mono','NotoSansMono.ttf']];
 fs.mkdirSync(path.join(output,'fonts'),{recursive:true});

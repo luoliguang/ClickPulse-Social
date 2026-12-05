@@ -14,7 +14,11 @@ const ClickPulseHistory = (() => {
   const difference = (a, b) => Math.round((date(b) - date(a)) / 86400000);
 
   function bounds(records, today, range) {
-    if (range === '90') return { start: addDays(today, -89), end: today };
+    if (typeof range === 'object') {
+      const end = range.end < today ? range.end : today;
+      return { start: range.start < end ? range.start : end, end };
+    }
+    if (['7','14','30','90'].includes(range)) return { start: addDays(today, 1 - Number(range)), end: today };
     if (range !== 'all') {
       return { start: range + '-01-01', end: range === today.slice(0, 4) ? today : range + '-12-31' };
     }
@@ -30,7 +34,7 @@ const ClickPulseHistory = (() => {
     const byDay = new Map(records.map(record => [record.day, record.counts]));
     const days = [];
     for (let day = start; day <= end; day = addDays(day, 1)) {
-      days.push({ day, counts: byDay.get(day) || { keyboard: 0, mouse: 0 } });
+      days.push({ day, recorded: byDay.has(day), counts: byDay.get(day) || { keyboard: 0, mouse: 0 } });
     }
     return days;
   }
@@ -58,11 +62,12 @@ const ClickPulseHistory = (() => {
       const period = monthly ? item.day.slice(0, 7) : addDays(item.day, -weekday(item.day));
       if (!groups.has(period)) groups.set(period, {
         day: period, start: item.day, end: item.day,
-        grouping: monthly ? 'month' : 'week',
+        grouping: monthly ? 'month' : 'week', recorded: false,
         counts: { keyboard: 0, mouse: 0 }
       });
       const group = groups.get(period);
       group.end = item.day;
+      group.recorded ||= item.recorded !== false;
       group.counts.keyboard += item.counts.keyboard;
       group.counts.mouse += item.counts.mouse;
     }

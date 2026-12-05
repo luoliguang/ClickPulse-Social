@@ -42,14 +42,13 @@ function app(platform='macos',legacyWebKit=false,reducedMotion=false){
   const leaderboardJoinModes=['new','recover'].map(mode=>{const button=new Element();button.dataset.joinMode=mode;return button;});
   const settingsLinks=['personalization-settings','handoff-settings','capture-settings','storage-settings','app-settings'].map(id=>{const b=new Element();b.dataset.settingsSection=id;return b;});
   for(const id of ['handoff-settings','capture-settings'])get(id).hidden=true;
-  const ranges=[14,30,90].map(days=>{const button=new Element();button.dataset.range=String(days);return button;});
   get('status').append(new Element());
   get('keyboard-layout').parentElement=new Element();
   get('keyboard-treemap').clientWidth=640;get('keyboard-treemap').clientHeight=279;
   const root=new Element('root');root.lang='en';
   document={documentElement:root,body:new Element(),getElementById:id=>['export','history-export','settings-pause','recording-description','quit','sport-open-mini','refresh-time','calendar-description'].includes(id)?null:get(id),
     querySelector(selector){return get(selector==='header'?'header':selector==='.sidebar'?'sidebar':'main');},
-    querySelectorAll(selector){return selector==='nav button[data-page]'?nav:selector==='[data-settings-section]'?settingsLinks:selector==='.page'?pages:selector==='[data-range]'?ranges:selector==='[data-leaderboard-period]'?leaderboardPeriods:selector==='[data-join-mode]'?leaderboardJoinModes:[];},
+    querySelectorAll(selector){return selector==='nav button[data-page]'?nav:selector==='[data-settings-section]'?settingsLinks:selector==='.page'?pages:selector==='[data-leaderboard-period]'?leaderboardPeriods:selector==='[data-join-mode]'?leaderboardJoinModes:[];},
     createElement(){const node=new Element();node.ownerDocument=document;return node;},createElementNS(){const node=new Element();node.ownerDocument=document;return node;}};
   const setIntervalMock=(handler,ms)=>{const id=++timerId;intervals.set(id,{handler,ms});return id;},clearIntervalMock=id=>{intervals.delete(id);};
   const window={ipc:{postMessage(){}},presentationView:{compact:false},clickpulsePlatform:platform,clickpulseMessages:messages,clickpulseLocale:'en'};
@@ -64,7 +63,7 @@ function app(platform='macos',legacyWebKit=false,reducedMotion=false){
   vm.runInContext(readFileSync('ui/app.js','utf8'),context);
   vm.runInContext(readFileSync('ui/tooltip.js','utf8'),context);
   vm.runInContext(readFileSync('ui/presentation.js','utf8'),context);
-  return {window,get,root,context,intervals,settingsLinks,leaderboardPeriods,leaderboardJoinModes,jumpTo(id){settingsLinks.find(b=>b.dataset.settingsSection===id).fire();},setTime(value){now=value;},selectRange(days){ranges.find(button=>Number(button.dataset.range)===days).fire();},navigate(page){nav.find(button=>button.dataset.page===page).fire();}};
+  return {window,get,root,context,intervals,settingsLinks,leaderboardPeriods,leaderboardJoinModes,jumpTo(id){settingsLinks.find(b=>b.dataset.settingsSection===id).fire();},setTime(value){now=value;},selectRange(days){const select=get('trend-range-select');select.value=String(days);select.fire('change');},navigate(page){nav.find(button=>button.dataset.page===page).fire();}};
 }
 function receiveLeaderboard(app,state,requestId=0){app.window.receiveLeaderboard(requestId,state);}
 function receiveLeaderboardError(app,message,requestId=0){app.window.receiveLeaderboardError(requestId,message);}
@@ -767,14 +766,30 @@ test('the thirty-day trend range uses thirty dates and survives refresh and lang
   a.window.receive(s);a.selectRange(30);
   const bars=()=>a.get('trend-chart').children[0].children.filter(node=>node.attributes.fill);
   assert.equal(bars().length,60);
-  assert.ok(bars()[0].attributes['data-tooltip'].includes('61'));
+  const hits=()=>a.get('trend-chart').children[0].children.filter(node=>node.attributes.class==='trend-hit');
+  assert.equal(hits().length,30);assert.ok(hits()[0].attributes['data-tooltip'].includes('61'));
   s.days[89].counts.keyboard=999;a.window.receive(s);assert.equal(bars().length,60);
   a.window.receiveView({locale:'zh-CN',language_preference:'zh-CN'});assert.equal(bars().length,60);
-  assert.ok(bars()[59].attributes['data-tooltip'].includes('999'));
+  assert.ok(hits()[29].attributes['data-tooltip'].includes('999'));
   a.selectRange(14);assert.equal(bars().length,28);
   a.selectRange(90);assert.equal(bars().length,180);
 });
 
+
+test('custom date editor hands control back to a quick range before it is applied',()=>{
+  const a=app(),s=snapshot();
+  s.days=Array.from({length:90},(_,index)=>({day:H.addDays('2026-07-10',index),counts:{keyboard:index+1,mouse:1}}));
+  s.history_days=s.days.map(day=>({day:day.day,counts:day.counts}));
+  a.window.receive(s);a.navigate('history');
+  const select=a.get('history-range-select'),editor=a.get('history-dates');
+  select.value='custom';select.fire('change');
+  assert.equal(editor.hidden,false);assert.equal(select.value,'custom');
+  select.value='30';select.fire('change');
+  assert.equal(editor.hidden,true);assert.equal(select.value,'30');
+  assert.equal(a.get('history-chart').children[0].children.filter(node=>node.attributes.class==='trend-hit').length,30);
+  a.window.receive(s);assert.equal(select.value,'30');
+  assert.equal(a.get('history-chart').children[0].children.filter(node=>node.attributes.class==='trend-hit').length,30);
+});
 
 test('Settings section links expand only on Settings and jump without navigating away',()=>{
   for(const platform of ['macos','windows']){
