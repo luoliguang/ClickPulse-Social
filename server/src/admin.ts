@@ -79,23 +79,32 @@ const compact=new Intl.NumberFormat('zh-CN',{notation:'compact',maximumFractionD
 const formatCompact=value=>value?compact.format(value):'0';
 const formatDay=value=>{if(!value)return '—';const parts=String(value).split('-');return parts.length===3?parts[1]+'-'+parts[2]:String(value);};
 const todayShanghai=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const formatMonthDay=value=>{if(!value)return '—';const parts=String(value).split('-');return parts.length===3?Number(parts[1])+'月'+Number(parts[2])+'日':String(value);};
 
 /* ---------------- chart tooltip ---------------- */
 let hud=null;
 const hudTooltip=()=>{if(hud)return hud;hud=document.createElement('div');hud.className='hud-tooltip';hud.setAttribute('role','tooltip');hud.hidden=true;document.body.append(hud);return hud;};
-const pointLabel=(day,keyboard,mouse)=>'<span class="hud-day">'+formatDay(day)+'</span><span class="hud-count">键 '+formatCount(keyboard)+' · 鼠 '+formatCount(mouse)+'</span>';
-const positionTooltip=(node,el,event)=>{const rect=el.getBoundingClientRect();let x=event?event.clientX:rect.left+rect.width/2;let y=event?event.clientY:rect.top;node.style.left='0';node.style.top='0';const nw=node.offsetWidth,nh=node.offsetHeight,gap=12;x=Math.min(Math.max(x+gap,8),window.innerWidth-nw-8);y=Math.max(8,Math.min(y-nh-gap,window.innerHeight-nh-8));node.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px)';};
+const pointLabel=(day,keyboard,mouse)=>{
+  const total=keyboard+mouse;
+  const share=total?Math.round(keyboard/total*100):0;
+  return '<span class="hud-day">'+formatMonthDay(day)+'</span>'
+    +'<span class="hud-total">共 '+formatCount(total)+' 次</span>'
+    +'<span class="hud-row"><i class="dot key"></i><span>键盘</span><b>'+formatCount(keyboard)+'</b><em>'+share+'%</em></span>'
+    +'<span class="hud-row"><i class="dot mouse"></i><span>鼠标</span><b>'+formatCount(mouse)+'</b><em>'+(100-share)+'%</em></span>'
+    +'<span class="hud-bar"><i style="width:'+share+'%"></i></span>';
+};
+const positionTooltip=(node,el,event)=>{const rect=el.getBoundingClientRect();let x=event?event.clientX:rect.left+rect.width/2;let y=event?event.clientY:rect.top;node.style.left='0';node.style.top='0';const nw=node.offsetWidth,nh=node.offsetHeight,gap=14;x=Math.min(Math.max(x+gap,8),window.innerWidth-nw-8);y=Math.max(8,Math.min(y-nh-gap,window.innerHeight-nh-8));node.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px)';};
 const bindChartTooltip=container=>{
   const node=hudTooltip();let active=null;
-  const show=el=>{if(!el||!el.dataset.pointDay)return;active=el;el.classList.add('hover');node.innerHTML=pointLabel(el.dataset.pointDay,Number(el.dataset.pointKeyboard),Number(el.dataset.pointMouse));node.hidden=false;positionTooltip(node,el);};
+  const show=(el,event)=>{if(!el||!el.dataset.pointDay)return;active=el;el.classList.add('hover');node.innerHTML=pointLabel(el.dataset.pointDay,Number(el.dataset.pointKeyboard),Number(el.dataset.pointMouse));node.hidden=false;positionTooltip(node,el,event);};
   const hide=()=>{if(active)active.classList.remove('hover');active=null;node.hidden=true;};
-  container.addEventListener('pointerover',event=>{const el=event.target.closest('[data-point-day]');if(el)show(el);});
-  container.addEventListener('pointermove',event=>{const el=event.target.closest('[data-point-day]');if(!el)return;if(el!==active)show(el);positionTooltip(node,el,event);});
+  container.addEventListener('pointerover',event=>{const el=event.target.closest('[data-point-day]');if(el)show(el,event);});
+  container.addEventListener('pointermove',event=>{const el=event.target.closest('[data-point-day]');if(!el)return;if(el!==active)show(el,event);positionTooltip(node,el,event);});
   container.addEventListener('pointerout',event=>{const el=event.target.closest('[data-point-day]');if(!el||el===active)hide();});
   container.addEventListener('focusin',event=>{const el=event.target.closest('[data-point-day]');if(el)show(el);});
   container.addEventListener('focusout',event=>{const el=event.target.closest('[data-point-day]');if(el)hide();});
 };
-const markPoint=(el,day,keyboard,mouse)=>{el.dataset.pointDay=day;el.dataset.pointKeyboard=String(keyboard);el.dataset.pointMouse=String(mouse);el.tabIndex=0;el.setAttribute('role','img');el.setAttribute('aria-label',day+' 键 '+formatCount(keyboard)+' 鼠 '+formatCount(mouse));};
+const markPoint=(el,day,keyboard,mouse)=>{el.dataset.pointDay=day;el.dataset.pointKeyboard=String(keyboard);el.dataset.pointMouse=String(mouse);el.tabIndex=0;el.setAttribute('role','img');el.setAttribute('aria-label',formatMonthDay(day)+' 键 '+formatCount(keyboard)+' 鼠 '+formatCount(mouse));};
 
 /* ---------------- date range filter ---------------- */
 const createRangeFilter=(onChange,initialDays)=>{
@@ -135,8 +144,9 @@ function showView(name){
     if(key===name)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
   }
   $('page-title').textContent=views[name][0];$('page-sub').textContent=views[name][1];
-  $('refresh').textContent='刷新中…';$('refresh').disabled=true;
-  const done=()=>{$('refresh').textContent='刷新';$('refresh').disabled=false;};
+  const refresh=$('refresh');refresh.textContent='刷新中…';refresh.classList.add('spinning');refresh.disabled=true;refresh.setAttribute('aria-busy','true');
+  const started=performance.now();
+  const done=()=>{const wait=Math.max(0,320-(performance.now()-started));setTimeout(()=>{refresh.textContent='刷新';refresh.classList.remove('spinning');refresh.disabled=false;refresh.removeAttribute('aria-busy');},wait);};
   const task=name==='overview'?loadOverview():name==='members'?loadMembers():loadInvitations();
   task.then(done,done);
 }
@@ -643,16 +653,16 @@ button:disabled{cursor:default}
 .mono{font-family:var(--mono);font-size:12px;letter-spacing:-.01em}
 
 /* ---------- shell ---------- */
-.app{display:grid;grid-template-columns:208px minmax(0,1fr);min-height:100vh}
-.sidebar{position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;padding:20px 12px 14px;background:var(--rail);border-right:1px solid var(--line)}
-.side-brand{display:flex;align-items:center;gap:10px;padding:2px 8px 17px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+.app{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
+.sidebar{position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;padding:20px 14px 14px;background:var(--rail);border-right:1px solid var(--line)}
+.side-brand{display:flex;align-items:center;gap:10px;padding:2px 10px 17px;margin-bottom:12px;border-bottom:1px solid var(--line)}
 .side-brand .mark{width:32px;height:32px;box-shadow:none}
 .mark{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:var(--brand);color:#fff;flex:none;box-shadow:var(--shadow-1)}
 .mark svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .side-brand strong,.login-brand strong{display:block;font-size:14.5px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
 .side-brand div span,.login-brand div span{display:block;margin-top:2px;color:var(--muted);font-size:11px;letter-spacing:.02em}
 .nav{display:grid;gap:4px}
-.nav button{display:flex;align-items:center;gap:9px;min-height:42px;padding:7px 10px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--ink-2);font-size:14px;font-weight:500;text-align:left;white-space:nowrap;transition:background-color .12s,color .12s}
+.nav button{display:flex;align-items:center;gap:10px;min-height:42px;padding:7px 12px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--ink-2);font-size:14px;font-weight:500;text-align:left;white-space:nowrap;transition:background-color .12s,color .12s}
 .nav-icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;color:var(--muted)}
 .nav button:hover{background:var(--surface-2);color:var(--ink)}
 .nav button[aria-current=page]{background:var(--selected);color:var(--ink);font-weight:600;box-shadow:inset 2px 0 var(--brand)}
@@ -700,9 +710,17 @@ body[data-view=member] .tb-title{display:none}
 .range-filter .range-date{width:auto;min-height:32px;padding:0 8px;font-size:12px}
 .range-filter .range-sep{color:var(--muted);font-size:12px}
 .range-filter .range-apply{min-height:32px;padding:5px 12px}
-.hud-tooltip{position:fixed;left:0;top:0;z-index:60;pointer-events:none;display:grid;gap:2px;padding:7px 10px;border:1px solid var(--control);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-2);font-size:12px;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}
-.hud-tooltip .hud-day{font-weight:600}
-.hud-tooltip .hud-count{color:var(--muted)}
+.hud-tooltip{position:fixed;left:0;top:0;z-index:60;pointer-events:none;display:grid;gap:6px;min-width:176px;padding:10px 12px;border:1px solid var(--control);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-2);font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums}
+.hud-tooltip .hud-day{font-weight:600;font-size:13px}
+.hud-tooltip .hud-total{color:var(--muted);font-size:11px;margin-top:-2px}
+.hud-tooltip .hud-row{display:flex;align-items:center;gap:7px}
+.hud-tooltip .hud-row .dot{width:8px;height:8px;border-radius:2px;flex:none}
+.hud-tooltip .hud-row .dot.key{background:var(--key)}
+.hud-tooltip .hud-row .dot.mouse{background:var(--mouse)}
+.hud-tooltip .hud-row b{margin-left:auto;font-weight:600}
+.hud-tooltip .hud-row em{width:34px;text-align:right;color:var(--muted);font-style:normal}
+.hud-tooltip .hud-bar{display:flex;height:4px;margin-top:1px;border-radius:2px;background:var(--mouse);overflow:hidden}
+.hud-tooltip .hud-bar i{display:block;height:100%;background:var(--key)}
 .grid-2{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:18px;align-items:start}
 .overview-grid{align-items:start}
 .stack{display:grid;gap:18px;align-content:start}
@@ -756,6 +774,8 @@ th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
 
 /* ---------- buttons ---------- */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:5px 12px;border:1px solid var(--control);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink-2);font-size:13px;font-weight:500;line-height:1.4;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s,transform .1s}
+.btn.spinning::before{content:"";width:13px;height:13px;border:2px solid var(--control);border-top-color:var(--brand);border-radius:50%;animation:spin .6s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
 .btn:not(:disabled):hover{border-color:var(--faint);background:var(--surface-2);color:var(--ink)}
 .btn:not(:disabled):active{transform:translateY(1px);transition-duration:0s}
 .btn:disabled{opacity:.5}
