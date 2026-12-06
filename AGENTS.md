@@ -25,7 +25,7 @@ Pi owns the task lifecycle:
 5. Independently verify material reviewer findings before accepting, rejecting, or acting on them.
 6. Report completed changes, validation, known limits, and any reviewer disagreement.
 
-Pi is the only default writer. Pi must not ask a reviewer to edit files, commit changes, change global configuration, or execute destructive operations. Pi reports `git status --short` but creates commits only when the user explicitly requests them; if commit intent is unclear, Pi asks first.
+Pi is the only default writer. Pi must not ask a reviewer to edit files, commit changes, change global configuration, or execute destructive operations. After validating an optimization, Pi creates a local Git commit containing only the changes for that task and reports the commit hash and `git status --short`. Other work still requires explicit authorization to commit. Pushing, publishing, and deploying require separate authorization.
 
 ### `gpt-reviewer` — product, design, and feasibility reviewer
 
