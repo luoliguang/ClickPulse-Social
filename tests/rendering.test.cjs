@@ -97,12 +97,35 @@ test('daily card page renders local data and restores versioned preferences',()=
   assert.equal(a.get('share-mouse').checked,false);
   assert.match(a.get('share-preview').innerHTML,/width="1080" height="1080"/);
   assert.match(a.get('share-preview').innerHTML,/120/);
-  assert.equal(a.get('share-date').children.length,1);
+  assert.equal(a.get('share-date').value,'2026-10-07');
+  assert.equal(a.get('share-today').attributes['aria-pressed'],'true');
   assert.equal(a.get('share-period').value,'day');
   a.get('share-period').value='week';
   a.get('share-period').fire('change');
   assert.match(a.get('share-preview').innerHTML,/avg 120/);
   assert.doesNotMatch(a.get('share-preview').innerHTML,/00:00/);
+});
+
+test('share calendar keeps historical and empty dates across snapshots, period changes and midnight',()=>{
+  const a=app(),s=snapshot();
+  s.history_days.push({day:'2024-01-01',counts:{keyboard:40,mouse:3}});
+  a.window.receive(s);a.navigate('share');
+  const date=a.get('share-date'),period=a.get('share-period'),today=a.get('share-today');
+  assert.equal(date.min,'2024-01-01');assert.equal(date.max,'2026-10-07');
+  date.value='2024-01-02';date.fire('change');
+  assert.equal(a.get('share-preview-description').textContent,messages.en['share.no_data']);
+  period.value='week';period.fire('change');
+  assert.match(a.get('share-preview').innerHTML,/avg 43/);
+  s.now='2026-10-08T00:05:00-07:00';a.window.receive(s);
+  assert.equal(date.value,'2024-01-02');assert.equal(today.attributes['aria-pressed'],'false');
+  let invalidDates=0;date.reportValidity=()=>{invalidDates++;};
+  for(const invalid of ['', '2026-10-09', '20250-01-01']){
+    date.validity={valid:invalid.length===10};date.value=invalid;date.fire('change');date.fire('blur');
+    assert.equal(date.value,'2024-01-02');
+  }
+  assert.equal(invalidDates,2);
+  period.value='day';period.fire('change');today.click();assert.equal(date.value,'2026-10-08');
+  s.now='2026-10-09T00:05:00-07:00';a.window.receive(s);assert.equal(date.value,'2026-10-09');
 });
 
 test('Mini ignores stale timezone results and needs no full snapshot to show errors',()=>{

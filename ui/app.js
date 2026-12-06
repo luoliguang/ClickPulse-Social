@@ -696,7 +696,7 @@ window.setInterfaceLanguage=(locale,preference)=>{
   if(updateCompleteNotice&&!updateCompleteOverlay.hidden)renderUpdateComplete(updateCompleteNotice);
   buildRoleOptions($('leaderboard-role'),$('leaderboard-role').value);buildRoleOptions($('leaderboard-role-edit'),leaderboardState.profile?.role||$('leaderboard-role-edit').value);renderLeaderboard();
   renderTimeZoneOptions();Dropdowns.syncAll();
-  calendarLayout='';historySignature='';shareDatesSignature='';
+  calendarLayout='';historySignature='';
   sportView?.render();renderShareCard();
 };
 let timezoneNames=[],timezoneChoicesSignature='';
@@ -715,22 +715,26 @@ window.setTimeZoneChoices=names=>{
 };
 window.setInterfaceTimeZone=value=>{
   try{
-    if(I.setTimeZone(value)){renderSignatures.clear();calendarLayout='';historySignature='';shareDatesSignature='';}
+    if(I.setTimeZone(value)){renderSignatures.clear();calendarLayout='';historySignature='';}
     $('timezone-select').value=value;Dropdowns.sync('timezone-select');renderShareCard();return true;
   }catch{window.toast(t('settings.timezone_unavailable'));return false;}
 };
-let shareSettings=ClickPulseShare.normalizeSettings(),shareDay='',sharePeriod='day',shareDatesSignature='',shareExportBusy=false;
+let shareSettings=ClickPulseShare.normalizeSettings(),shareDay='',sharePeriod='day',shareFollowsToday=true,shareExportBusy=false;
 const shareControlIds={show_keyboard:'share-keyboard',show_mouse:'share-mouse',show_peak:'share-peak',show_qr:'share-qr',show_brand:'share-brand',privacy:'share-privacy'};
 function shareCopy(){
   const time=value=>I.date(value,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-  return {number:n,date:value=>I.date(value+'T12:00:00',{year:'numeric',month:'long',day:'numeric'}),period_range:(start,end)=>I.date(start+'T12:00:00',{month:'short',day:'numeric'})+' – '+I.date(end+'T12:00:00',{month:'short',day:'numeric'}),period_signature:(days,avg)=>t('share.period_signature',{days,avg}),keyboard:t('common.keyboard'),mouse:t('common.mouse'),peak:(start,end)=>t('share.peak_value',{start:time(start),end:time(end)}),streak:t('share.streak'),days:count=>t('share.days',{count}),scan:t('share.scan'),local_only:t('share.local_only'),total_label:t('share.total_label'),private_total:t('share.private_total'),private_hint:t('share.private_hint'),live_signature:t('share.live_signature'),daily_signature:t('share.daily_signature'),chart_title:t('share.chart_title'),yesterday:t('share.yesterday'),weekly:t('share.weekly'),aria:t('share.card_aria',{date:shareDay})};
+  return {number:n,date:value=>I.day(value,{year:'numeric',month:'long',day:'numeric'}),period_range:(start,end)=>I.day(start,{month:'short',day:'numeric'})+' – '+I.day(end,{month:'short',day:'numeric'}),period_signature:(days,avg)=>t('share.period_signature',{days,avg}),keyboard:t('common.keyboard'),mouse:t('common.mouse'),peak:(start,end)=>t('share.peak_value',{start:time(start),end:time(end)}),streak:t('share.streak'),days:count=>t('share.days',{count}),scan:t('share.scan'),local_only:t('share.local_only'),total_label:t('share.total_label'),private_total:t('share.private_total'),private_hint:t('share.private_hint'),live_signature:t('share.live_signature'),daily_signature:t('share.daily_signature'),chart_title:t('share.chart_title'),yesterday:t('share.yesterday'),weekly:t('share.weekly'),aria:t('share.card_aria',{date:shareDay})};
 }
 function updateShareDates(){
-  if(!data)return;
-  const today=data.now.slice(0,10),days=[today,...(data.history_days||[]).map(row=>row.day).filter(day=>day!==today)].slice(0,366),signature=JSON.stringify([I.locale,days]);
-  if(!shareDay||!days.includes(shareDay))shareDay=today;
-  if(signature===shareDatesSignature)return;
-  shareDatesSignature=signature;const select=$('share-date');select.replaceChildren(...days.map(day=>{const option=document.createElement('option');option.value=day;option.textContent=I.date(day+'T12:00:00',{year:'numeric',month:'short',day:'numeric'});return option;}));select.value=shareDay;Dropdowns.sync('share-date');
+  const input=$('share-date'),today=data.now.slice(0,10);
+  const first=(data.history_days||[]).reduce((min,row)=>row.day<min?row.day:min,today);
+  if(input.min!==first)input.min=first;
+  if(input.max!==today)input.max=today;
+  if(shareDay<first||shareDay>today)shareFollowsToday=true;
+  if(shareFollowsToday)shareDay=today;
+  if(document.activeElement!==input||input.dataset.applied!==shareDay)input.value=shareDay;
+  input.dataset.applied=shareDay;
+  $('share-today').setAttribute('aria-pressed',String(shareFollowsToday));
 }
 function syncShareControls(){
   $('share-period').value=sharePeriod;Dropdowns.sync('share-period');
@@ -755,11 +759,18 @@ window.receiveShareExport=result=>{
 };
 async function exportShare(action){
   if(shareExportBusy||!data)return;shareExportBusy=true;$('share-copy').disabled=true;$('share-save').disabled=true;
-  try{const model=sharePeriod==='day'?ClickPulseShare.build(data,shareDay):ClickPulseShare.buildPeriod(data,sharePeriod,shareDay),svg=ClickPulseShare.render(model,shareSettings,shareCopy()),png_base64=await ClickPulseShare.toPng(svg,shareSettings.ratio);send(action,{png_base64,...(action==='save_share'?{filename:`ClickPulse-${shareDay}.png`}:{})});}
+  try{const model=sharePeriod==='day'?ClickPulseShare.build(data,shareDay):ClickPulseShare.buildPeriod(data,sharePeriod,shareDay),svg=ClickPulseShare.render(model,shareSettings,shareCopy()),png_base64=await ClickPulseShare.toPng(svg,shareSettings.ratio);send(action,{png_base64,...(action==='save_share'?{filename:`ClickPulse-${model.day}.png`}:{})});}
   catch(error){console.error('Share card export failed:',error);window.receiveShareExport({status:'error'});}
 }
 $('share-period').addEventListener('change',event=>{sharePeriod=event.target.value;renderShareCard();});
-$('share-date').addEventListener('change',event=>{shareDay=event.target.value;renderShareCard();});
+$('share-date').addEventListener('change',event=>{
+  const input=event.target;
+  if(!data||!input.value)return;
+  if(input.validity?.valid===false||input.value<input.min||input.value>input.max){input.reportValidity?.();return;}
+  shareDay=input.value;shareFollowsToday=shareDay===input.max;renderShareCard();
+});
+$('share-date').addEventListener('blur',()=>{$('share-date').value=shareDay;});
+$('share-today').addEventListener('click',()=>{shareFollowsToday=true;renderShareCard();});
 $('share-theme').addEventListener('change',event=>{shareSettings.theme=event.target.value;saveShareSettings();});
 for(const button of document.querySelectorAll('[data-share-ratio]'))button.addEventListener('click',()=>{shareSettings.ratio=button.dataset.shareRatio;saveShareSettings();});
 for(const [key,id] of Object.entries(shareControlIds))$(id).addEventListener('change',event=>{shareSettings[key]=event.target.checked;saveShareSettings();});
