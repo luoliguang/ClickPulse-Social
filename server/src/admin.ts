@@ -800,7 +800,7 @@ button:disabled{cursor:default}
 .side-brand .mark{width:32px;height:32px;box-shadow:none}
 .mark{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:var(--brand);color:#fff;flex:none;box-shadow:var(--shadow-1)}
 .mark svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.side-brand strong,.login-brand strong{display:block;font-size:14.5px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
+.side-brand strong{display:block;font-size:14.5px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
 .side-brand div span{display:block;margin-top:2px;color:var(--muted);font-size:11px;letter-spacing:.02em}
 .nav{display:grid;gap:4px}
 .nav button{display:flex;align-items:center;gap:10px;min-height:42px;padding:7px 12px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--ink-2);font-size:14px;font-weight:500;text-align:left;white-space:nowrap;transition:background-color .12s,color .12s}
@@ -1017,25 +1017,24 @@ th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
 .toast{position:fixed;z-index:40;bottom:20px;right:20px;max-width:min(420px,calc(100% - 32px));margin:0;padding:11px 16px;border-radius:var(--radius-sm);background:var(--ink);color:var(--surface);box-shadow:var(--shadow-2);font-size:13px}
 .toast.error{background:var(--danger);color:var(--danger-fg)}
 /* ---------- admin sign-in ---------- */
-.login{display:grid;grid-template-columns:minmax(260px,.62fr) minmax(360px,1fr);min-height:100vh;min-height:100dvh;background:var(--surface)}
-.login-aside{display:flex;flex-direction:column;gap:40px;padding:clamp(22px,3.2vw,40px);background:var(--surface-3);border-right:1px solid var(--line)}
-.login-brand{display:flex;align-items:center;gap:10px}
-.login-brand .mark{width:36px;height:36px;box-shadow:none}
-.login-brand strong{display:block;font-size:15.5px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
-.login-brand div span{display:block;margin-top:2px;color:var(--muted);font-size:11.5px;letter-spacing:.02em}
-.login-brief{max-width:20em}
-.login-eyebrow{margin:0 0 10px;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.14em}
-.login-lead{margin:0;color:var(--ink);font-size:clamp(17px,1.7vw,20px);font-weight:500;line-height:1.55;letter-spacing:-.01em;word-break:keep-all;text-wrap:pretty}
-.login-scope{display:grid;margin:22px 0 0;padding:0;border-top:1px solid var(--line);list-style:none}
-.login-scope li{display:grid;grid-template-columns:3.4em minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line-2);color:var(--muted);font-size:12.5px;line-height:1.5}
-.login-scope b{color:var(--ink-2);font-weight:600}
-.login-foot{margin:auto 0 0;color:var(--muted);font-size:11.5px}
-.login-main{display:flex;align-items:center;justify-content:center;padding:clamp(32px,5vw,64px)}
-.login-form{display:grid;width:min(100%,440px);gap:18px}
-.login-form h1{margin:0;font-size:clamp(27px,2.7vw,32px);line-height:1.22;font-weight:600;letter-spacing:-.025em}
-.login-hint{margin:-6px 0 8px;color:var(--muted);font-size:14px;line-height:1.65}
-.login-form .field{gap:9px;font-size:14px}
-.login-form .input{height:50px;padding-inline:14px;font-size:16px}
+.login{
+  --login-navy:#142d53;--brand:#2154c9;--brand-hover:#1746b3;--control:#c1cbdb;--muted:#51607a;
+  display:grid;grid-template-columns:minmax(0,48fr) minmax(0,52fr);min-height:100vh;min-height:100dvh;background:var(--surface)
+}
+.login-aside{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;gap:22px;padding:clamp(24px,4.3vw,58px);background:var(--login-navy);color:#f2f7ff}
+.login-brand{display:flex;align-items:center;gap:11px}
+.login-brand .mark{width:40px;height:40px;border-radius:11px;background:#c3dbff;color:#182f54;box-shadow:none}
+.login-brand .mark svg{width:23px;height:23px;stroke-width:1.7}
+.login-brand strong{display:block;font-size:18px;line-height:1.1;letter-spacing:-.025em}
+.login-brand div span,.login-foot{margin:0;color:#b5c8e4;font-size:12px}
+.login-signal{display:block;width:100%;height:clamp(185px,26vw,290px);fill:none;stroke-linecap:round;stroke-linejoin:round}
+.login-main{display:flex;align-items:center;justify-content:center;padding:48px 42px}
+.login-form{display:grid;width:min(100%,402px);gap:16px}
+.login-form h1{margin:0;font-size:38px;line-height:1.18;letter-spacing:-.035em}
+.login-hint{margin:-8px 0 4px;color:var(--muted);font-size:14px}
+.login-help{margin:-3px 0 0;color:var(--muted);font-size:12px}
+.login-form .field{gap:7px;font-size:14px;font-weight:600}
+.login-form .input{height:50px;padding-inline:13px;border-radius:8px;font-size:16px}
 .login-form .input[aria-invalid="true"]{border-color:var(--danger);box-shadow:0 0 0 3px var(--danger-soft)}
 .login-form .btn{width:100%;min-height:50px;font-size:15.5px;font-weight:600}
 .login-error{display:flex;gap:8px;margin:0;color:var(--danger);font-size:13.5px;line-height:1.55}
@@ -1178,9 +1177,10 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 }
 @media(max-width:860px){
   .login{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-  .login-aside{display:grid;gap:0;padding:15px 20px;border-right:0;border-bottom:1px solid var(--line)}
-  .login-brief,.login-foot{display:none}
-  .login-main{align-items:flex-start;padding:34px 20px 48px}
+  .login-aside{min-height:126px;padding:21px 24px 18px;justify-content:flex-start}
+  .login-signal{position:absolute;z-index:-1;right:-34px;bottom:0;width:51%;height:100%;opacity:.66}
+  .login-main{align-items:flex-start;padding:31px 24px 42px}
+  .login-form h1{font-size:32px}
 }
 @media(max-width:680px){
   .kpi{padding-inline:12px}
@@ -1236,6 +1236,7 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
   --shadow-2:0 18px 40px -20px rgba(0,0,0,.7);
   color-scheme:dark;
 }
+  .login{--login-navy:#101d36;--surface:#192438;--muted:#afbed6;--control:#52627a;--brand:#a1bdff;--brand-hover:#b4cbff;--brand-fg:#14213b}
   .pill.active{border-color:#1d4d31}
   .pill.full{border-color:#4a3a12}
   .pill.revoked{border-color:#5a2226}
@@ -1250,24 +1251,22 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 <main id="login" class="login" aria-labelledby="login-title" hidden>
   <aside class="login-aside">
     <div class="login-brand"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></span><div><strong>ClickPulse</strong><span>排行榜管理台</span></div></div>
-    <div class="login-brief">
-      <p class="login-eyebrow">管理控制台</p>
-      <p class="login-lead">排行榜、成员与邀请码，都在这里维护。</p>
-      <ul class="login-scope">
-        <li><b>概览</b><span>同步覆盖与交互趋势</span></li>
-        <li><b>成员</b><span>资料、设备与每日统计</span></li>
-        <li><b>邀请码</b><span>签发、停用与用量</span></li>
-      </ul>
-    </div>
+    <svg class="login-signal" viewBox="0 0 500 240" aria-hidden="true" focusable="false">
+      <path stroke="#8daacb" opacity=".26" d="M0 18H500M0 69H500M0 120H500M0 171H500M0 222H500M25 0V240M75 0V240M125 0V240M175 0V240M225 0V240M275 0V240M325 0V240M375 0V240M425 0V240M475 0V240"/>
+      <path stroke="#78d7db" stroke-width="2.4" d="M0 157C34 157 44 126 69 126S105 156 130 156 165 139 188 139 222 181 248 181 278 114 307 114 347 147 372 147 394 133 418 133 449 157 477 157H500"/>
+      <path stroke="#9ebeff" stroke-width="3" d="M0 108H60L71 84 84 119 96 108H138L154 75 170 129 184 108H220L243 58 265 157 284 108H322L335 80 348 122 360 108H402L420 72 437 127 455 108H500"/>
+      <circle fill="#e4eeff" cx="243" cy="58" r="5"/>
+    </svg>
     <p class="login-foot">仅限授权管理员访问</p>
   </aside>
   <div class="login-main">
     <form id="login-form" class="login-form">
       <h1 id="login-title">管理员登录</h1>
-      <p id="login-hint" class="login-hint">输入管理员密码继续。连续输错会暂时限制登录。</p>
+      <p class="login-hint">输入管理员密码继续。</p>
       <label class="field" for="password">管理员密码<input id="password" class="input" type="password" autocomplete="current-password" required maxlength="256" aria-describedby="login-hint login-error"></label>
       <p id="login-error" class="login-error" role="alert" hidden></p>
       <button id="login-button" class="btn primary" type="submit">登录</button>
+      <p id="login-hint" class="login-help">连续输错会暂时限制登录。</p>
     </form>
   </div>
 </main>

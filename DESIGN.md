@@ -4,6 +4,10 @@ This file records confirmed decisions for the Web admin console (`/admin`). It i
 
 ## Confirmed decisions
 
+### Admin sign-in
+
+- The selected brand-split layout pairs a navy ClickPulse pulse graphic with a separate password form. At narrow widths the brand panel becomes a short header, keeping the form and administrator access notice visible.
+
 ### Admin shell
 
 - Use a neutral navigation rail with 14 px labels and 42 px targets.
