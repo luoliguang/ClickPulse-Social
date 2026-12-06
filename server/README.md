@@ -59,4 +59,6 @@ The CLI remains available as an emergency fallback:
 npm run invite -- 1 30
 ```
 
+The admin **称号规则** page edits daily and weekly title tiers independently. Each tier starts at an inclusive keyboard-plus-mouse total, starting with zero, and ends before the next tier starts. The desktop reads saved rules on leaderboard refresh. Rules are stored under `AVATAR_ROOT/honor-rules/` alongside the persistent service data.
+
 Invitation plaintext is never stored; the database contains only SHA-256 hashes. Back up PostgreSQL and the avatar directory together. Deployments preserve `.env`, `logs/`, avatars, and mirrored update packages. The release workflow publishes verified ZIPs, manifests and checksums to the private update root after creating each GitHub Release.

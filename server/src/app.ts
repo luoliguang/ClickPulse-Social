@@ -5,6 +5,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ADMIN_APP_JS, ADMIN_HTML, cookieValue, createAdminSession, generateInviteCode, verifyAdminSession, verifyPassword } from './admin';
 import { pool } from './db';
+import { HonorPeriod, HonorStore, defaultTiers, publicTiers, validTiers } from './honors';
 import { MAX_DAILY_COUNT, activityRange, allowedUploadDates, assertInvite, assertRecoveryCode, assertWebp, defaultAvatar, generateRecoveryCodes, hashSecret, isValidDay, normalizeDays, normalizeNickname, normalizeRole, periodBounds, shanghaiDate } from './domain';
 
 const avatarRoot = process.env.AVATAR_ROOT || join(process.cwd(), 'avatars');
@@ -116,7 +117,7 @@ function adminCookieHeader(value: string, maxAge: number): string {
   return `${adminCookie}=${value}; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
 }
 
-export function buildApp(options: { removeFile?: RemoveFile } = {}) {
+export function buildApp(options: { removeFile?: RemoveFile; honorDirectory?: string } = {}) {
   const app = Fastify({
     logger: true,
     bodyLimit: 256 * 1024,
@@ -125,6 +126,7 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
   });
   const boardCache = new Map<string, { expires: number; starts_on: string; ends_on: string; entries: Array<{ rank: number; member_id: string; nickname: string; role: string; avatar: ReturnType<typeof avatar>; keyboard: number; mouse: number; total: number }> }>();
   const boardCacheMs = 10_000;
+  const honors = new HonorStore(options.honorDirectory ?? join(avatarRoot, 'honor-rules'), message => app.log.warn(message));
   const removeFile = options.removeFile ?? rm;
   const removePath = async (request: FastifyRequest, path: string, operation: string): Promise<void> => {
     try {
@@ -203,6 +205,25 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
   app.delete('/admin/api/session', async (request, reply) => {
     if (!sameOrigin(request)) return fail(reply, 403, 'invalid_origin', 'The request origin is not allowed');
     return reply.header('Set-Cookie', adminCookieHeader('', 0)).send({ ok: true });
+  });
+
+  const honorParams = { type: 'object', required: ['period'], properties: { period: { type: 'string', enum: ['today', 'week'] } } };
+  app.get('/admin/api/honors/:period', { schema: { params: honorParams } }, async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
+    const { period } = request.params as { period: HonorPeriod };
+    return reply.header('Cache-Control', 'no-store').send({ ...(await honors.get(period)), defaults: defaultTiers(period) });
+  });
+  app.put('/admin/api/honors/:period', { schema: { params: honorParams } }, async (request, reply) => {
+    if (!sameOrigin(request)) return fail(reply, 403, 'invalid_origin', 'The request origin is not allowed');
+    if (!requireAdmin(request, reply)) return;
+    const { period } = request.params as { period: HonorPeriod };
+    const { tiers, revision } = (request.body ?? {}) as { tiers?: unknown; revision?: unknown };
+    if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) || !validTiers(tiers, period)) {
+      return fail(reply, 400, 'invalid_honors', '请填写有效称号，并让各档起点从 0 开始逐档递增。');
+    }
+    const saved = await honors.save(period, tiers, revision);
+    if (!saved) return fail(reply, 409, 'honors_changed', '规则已被其他操作更新。请保留所需内容，再点「放弃修改」读取最新规则。');
+    return reply.header('Cache-Control', 'no-store').send(saved);
   });
 
   app.get('/admin/api/invitations', async (request, reply) => {
@@ -739,7 +760,11 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
     const self = selfId ? base.find(entry => entry.member_id === selfId) : undefined;
     const selfRank = self?.rank ?? null;
     const selfEntry = self ? { ...self, is_self: true } : null;
-    return { period, starts_on, ends_on, entries, page, page_size: pageSize, total_entries: totalEntries, total_pages: totalPages, self_rank: selfRank, self_entry: selfEntry };
+    const honorRules = await honors.get(period).then(value => publicTiers(value.tiers)).catch(error => {
+      request.log.error({ err: error, period }, 'Could not read leaderboard honor rules');
+      return null;
+    });
+    return reply.header('Cache-Control', 'no-store').send({ period, starts_on, ends_on, entries, page, page_size: pageSize, total_entries: totalEntries, total_pages: totalPages, self_rank: selfRank, self_entry: selfEntry, honor_rules: honorRules });
   });
 
   app.get('/api/v1/members/:memberId/activity', {

@@ -179,7 +179,7 @@ const showLogin=()=>{$('login').hidden=false;$('app-shell').hidden=true;$('view-
 const showDashboard=()=>{$('login').hidden=true;$('app-shell').hidden=false;};
 const handleError=error=>{if(error.status===401)showLogin();else toast(error.message,true);};
 
-const views={overview:['概览','排行榜整体数据与最近同步情况'],members:['成员数据','查看、修复与合并成员的上传数据'],invitations:['邀请码','生成邀请码并跟踪名额占用']};
+const views={overview:['概览','排行榜整体数据与最近同步情况'],members:['成员数据','查看、修复与合并成员的上传数据'],invitations:['邀请码','生成邀请码并跟踪名额占用'],honors:['称号规则','按键盘和鼠标合计次数设置排行榜称号']};
 let view='overview';
 function updateNavigation(name){
   for(const key of Object.keys(views)){
@@ -197,9 +197,111 @@ function showView(name){
   const refresh=$('refresh');refresh.textContent='刷新中…';refresh.classList.add('spinning');refresh.disabled=true;refresh.setAttribute('aria-busy','true');
   const started=performance.now();
   const done=()=>{const wait=Math.max(0,320-(performance.now()-started));setTimeout(()=>{refresh.textContent='刷新';refresh.classList.remove('spinning');refresh.disabled=false;refresh.removeAttribute('aria-busy');},wait);};
-  const task=name==='overview'?loadOverview():name==='members'?loadMembers():loadInvitations();
+  const task=name==='overview'?loadOverview():name==='members'?loadMembers():name==='invitations'?loadInvitations():loadHonors();
   task.then(done,done);
 }
+
+/* ---------------- leaderboard honor rules ---------------- */
+const honorDrafts=new Map();
+const honorForbidden=/[\u0000-\u001f\u007f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/u;
+const honorPeriod=()=>$('honor-period').value;
+const honorPeriodLabel=period=>period==='week'?'周榜':'日榜';
+const honorMax=period=>period==='week'?70000000:10000000;
+const currentHonorDraft=()=>honorDrafts.get(honorPeriod());
+const honorDirty=()=>[...honorDrafts.values()].some(draft=>draft.dirty);
+let honorRequest=0,honorSaving=false;
+function honorStatus(text,error=false){
+  const node=$('honor-status');node.textContent=text;node.classList.toggle('honor-error',error);
+}
+function updateHonorEditor(){
+  const draft=currentHonorDraft(),table=$('honor-rows'),rows=draft?.rows||[],max=honorMax(honorPeriod());
+  for(const option of $('honor-period').options){
+    option.textContent=honorPeriodLabel(option.value)+(honorDrafts.get(option.value)?.dirty?'（未保存）':'');
+  }
+  $('honor-editor').hidden=!draft;
+  $('honor-period').disabled=honorSaving;
+  $('honor-add').disabled=honorSaving||rows.length>=32||Number(rows.at(-1)?.min)>=max;
+  $('honor-reset').disabled=honorSaving||!draft;
+  $('honor-save').disabled=honorSaving||!draft?.dirty;
+  $('honor-discard').hidden=!draft?.dirty;
+  $('honor-save').textContent=honorSaving?'保存中…':'保存规则';
+  Array.from(table.rows).forEach((tr,index)=>{
+    const min=rows[index]?.min,next=rows[index+1]?.min;
+    const valid=min!==''&&Number.isInteger(Number(min))&&Number(min)<=max&&
+      (index===0?Number(min)===0:Number(min)>Number(rows[index-1].min));
+    const titleOk=!!rows[index]?.title.trim()&&!honorForbidden.test(rows[index].title);
+    tr.cells[1].textContent=!valid?'—':next===undefined?formatCount(Number(min))+' 及以上':
+      next!==''&&Number(next)>Number(min)&&Number(next)<=max?formatCount(Number(min))+'–'+formatCount(Number(next)-1):'—';
+    tr.cells[0].firstChild.setAttribute('aria-invalid',String(!valid));
+    tr.cells[2].firstChild.setAttribute('aria-invalid',String(!titleOk));
+  });
+}
+function renderHonors(){
+  const body=$('honor-rows'),draft=currentHonorDraft(),period=honorPeriod();body.replaceChildren();
+  draft?.rows.forEach((tier,index)=>{
+    const row=body.insertRow(),min=document.createElement('input'),title=document.createElement('input'),remove=document.createElement('button');
+    min.className=title.className='input';min.type='number';min.min='0';min.max=String(honorMax(period));min.step='1';min.required=true;min.value=tier.min;min.readOnly=index===0;
+    title.type='text';title.maxLength=40;title.required=true;title.value=tier.title;
+    min.setAttribute('aria-label','第 '+(index+1)+' 档的起始次数');title.setAttribute('aria-label','第 '+(index+1)+' 档的称号');
+    min.setAttribute('aria-describedby','honor-status');title.setAttribute('aria-describedby','honor-status');
+    if(index===0)min.title='第一档固定从 0 开始，不能修改';
+    const edit=(field,value)=>{tier[field]=value;draft.dirty=true;honorStatus(honorPeriodLabel(period)+'有未保存的修改。');updateHonorEditor();};
+    min.oninput=()=>edit('min',min.value);title.oninput=()=>edit('title',title.value);
+    row.insertCell().append(min);row.insertCell();row.insertCell().append(title);
+    remove.type='button';remove.className='btn sm';remove.textContent='移除';remove.setAttribute('aria-label','移除第 '+(index+1)+' 档');remove.disabled=index===0;
+    remove.onclick=()=>{draft.rows.splice(index,1);draft.dirty=true;renderHonors();body.rows[Math.min(index,body.rows.length-1)].cells[2].firstChild.focus();};
+    row.insertCell().append(remove);
+  });
+  updateHonorEditor();
+  if(draft?.dirty)honorStatus(honorPeriodLabel(period)+'有未保存的修改。');else honorStatus('');
+}
+async function loadHonors(){
+  const period=honorPeriod(),request=++honorRequest;
+  if(honorSaving)return;
+  if(honorDrafts.get(period)?.dirty){renderHonors();return;}
+  $('honor-editor').hidden=true;honorStatus('正在读取规则…');
+  try{
+    const {tiers,revision,defaults}=await api('/admin/api/honors/'+period);
+    if(request!==honorRequest)return;
+    honorDrafts.set(period,{rows:tiers,revision,defaults,dirty:false});renderHonors();
+  }catch(error){if(request===honorRequest){honorStatus('读取失败，请点击「刷新」重试。',true);handleError(error);}}
+}
+$('honor-period').addEventListener('change',loadHonors);
+$('honor-discard').addEventListener('click',()=>{honorDrafts.delete(honorPeriod());loadHonors();});
+$('honor-reset').addEventListener('click',()=>{
+  const draft=currentHonorDraft();if(!draft)return;
+  draft.rows=draft.defaults.map(tier=>({...tier}));draft.dirty=true;renderHonors();
+  honorStatus('已载入内置'+(honorPeriod()==='week'?'周榜':'日榜')+'称号，点「保存规则」后生效。');
+});
+$('honor-add').addEventListener('click',()=>{
+  const draft=currentHonorDraft(),last=draft.rows.at(-1),max=honorMax(honorPeriod());
+  const proposed=Math.min(max,Number(last.min)+1000);
+  draft.rows.push({min:proposed>Number(last.min)?proposed:'',title:''});draft.dirty=true;renderHonors();
+  $('honor-rows').rows[draft.rows.length-1].cells[2].firstChild.focus();
+});
+$('honor-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const draft=currentHonorDraft(),period=honorPeriod(),max=honorMax(period);if(!draft?.dirty||honorSaving)return;
+  const tiers=draft.rows.map(row=>({min:Number(row.min),title:row.title.trim()}));
+  for(const [index,tier] of tiers.entries()){
+    const fields=$('honor-rows').rows[index].querySelectorAll('input'),raw=String(draft.rows[index].min).trim();
+    if(!raw||!Number.isInteger(Number(raw))||Number(raw)<0||Number(raw)>max){honorStatus('第 '+(index+1)+' 档的起始次数需要是 0–'+formatCount(max)+' 之间的整数。',true);fields[0].focus();return;}
+    if(!tier.title){honorStatus('请填写第 '+(index+1)+' 档的称号。',true);fields[1].focus();return;}
+    if(honorForbidden.test(tier.title)){honorStatus('第 '+(index+1)+' 档的称号包含不可见字符，请重新输入。',true);fields[1].focus();return;}
+    if(index>0&&tier.min<=tiers[index-1].min){honorStatus('第 '+(index+1)+' 档的起点必须大于上一档。',true);fields[0].focus();return;}
+  }
+  honorSaving=true;$('honor-fields').disabled=true;updateHonorEditor();honorStatus('正在保存规则…');
+  try{
+    const saved=await api('/admin/api/honors/'+period,{method:'PUT',body:JSON.stringify({tiers,revision:draft.revision})});
+    honorDrafts.set(period,{rows:saved.tiers,revision:saved.revision,defaults:draft.defaults,dirty:false});renderHonors();
+    honorStatus('已保存'+honorPeriodLabel(period)+'规则。桌面端刷新排行榜后生效。');
+  }catch(error){honorStatus(error.message,true);if(error.status===401)showLogin();}
+  finally{honorSaving=false;$('honor-fields').disabled=false;updateHonorEditor();}
+});
+let logoutArmed=false;
+window.addEventListener('beforeunload',event=>{
+  if(honorDirty()){event.preventDefault();event.returnValue='';}
+});
 
 /* ---------------- overview ---------------- */
 function statCard(label,value,hint,onClick){const card=document.createElement(onClick?'button':'div');if(onClick){card.type='button';card.onclick=onClick;}card.className='kpi';const name=document.createElement('span');name.textContent=label;const number=document.createElement('strong');number.textContent=value;card.append(name,number);if(hint){const small=document.createElement('small');small.textContent=hint;card.append(small);}return card;}
@@ -757,8 +859,12 @@ async function runMerge(event){
 $('nav-overview').addEventListener('click',()=>{showView('overview');setHash('',true);});
 $('nav-members').addEventListener('click',()=>{showView('members');setHash('',true);});
 $('nav-invitations').addEventListener('click',()=>{showView('invitations');setHash('',true);});
+$('nav-honors').addEventListener('click',()=>{showView('honors');setHash('',true);});
 $('refresh').addEventListener('click',()=>{showView(view);setHash('',true);});
-$('logout').addEventListener('click',async()=>{try{await api('/admin/api/session',{method:'DELETE'});}finally{showLogin();}});
+$('logout').addEventListener('click',async()=>{
+  if(!logoutArmed&&honorDirty()){logoutArmed=true;showView('honors');honorStatus('有未保存的称号规则，再次点击「安全退出」将放弃修改。',true);$('honor-status').scrollIntoView({block:'nearest'});return;}
+  try{await api('/admin/api/session',{method:'DELETE'});}finally{logoutArmed=false;honorDrafts.clear();showLogin();}
+});
 $('login-form').addEventListener('submit',async event=>{
   event.preventDefault();
   const button=$('login-button'),password=$('password');
@@ -1250,6 +1356,20 @@ th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
 .merge-roles code,.merge-roles .mono{font-family:var(--mono);font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 .impact{margin:12px 0;padding-left:18px;color:var(--ink-2);font-size:12.5px;line-height:1.75}
 .actions-row{display:flex;gap:8px;flex-wrap:wrap}
+.honor-panel{max-width:780px}
+.honor-period{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600}
+#honor-fields{margin:0;padding:0;border:0;min-inline-size:0}
+.honor-table{min-width:485px}
+.honor-table th:first-child{width:120px}
+.honor-table th:nth-child(2){width:170px}
+.honor-table th:last-child{width:70px}
+.honor-table td{padding-block:7px}
+.honor-table input[readonly]{background:var(--surface-2);color:var(--muted)}
+.honor-table td:nth-child(2){font-variant-numeric:tabular-nums;white-space:nowrap}
+.honor-actions{margin:16px 18px 0}
+.panel-head .honor-note{margin-top:6px;font-size:12px;line-height:1.6;color:var(--faint);max-width:60ch}
+#honor-status{min-height:1.4em;margin:8px 18px 16px}
+#honor-status.honor-error{color:var(--danger)}
 .merge-box .actions-row{margin-top:14px}
 .merge-box .field{margin-top:14px}
 
@@ -1309,7 +1429,7 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
   .side-brand div span,.nav-group{display:none}
   .side-brand .mark{width:26px;height:26px}
   .side-foot{grid-area:1/2;margin:0;padding:0;border:0}
-  .nav{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:2px}
+  .nav{grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:2px}
   .nav button{justify-content:center;gap:6px;padding-inline:4px}
   .nav button[aria-current=page]{background:transparent;box-shadow:inset 0 -2px var(--brand)}
   .topbar,.content{padding-inline:16px}
@@ -1364,6 +1484,18 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
   .members-table tbody td:first-child{justify-content:flex-start;gap:10px}
   .members-table .member-cell{flex:1 1 auto;align-items:flex-start;text-align:left}
   .members-table td:nth-child(6){grid-column:1/-1}
+  .nav button{font-size:12px;gap:4px;padding-inline:4px}
+  .nav .nav-icon{width:13px;height:13px}
+  .honor-table{display:table;min-width:344px;table-layout:fixed}
+  .honor-table thead{display:table-header-group}
+  .honor-table tbody{display:table-row-group}
+  .honor-table tr{display:table-row;padding:0;border:0}
+  .honor-table th,.honor-table td{display:table-cell;padding:7px 5px;border-bottom:1px solid var(--line-2)}
+  .honor-table th:first-child{width:88px}
+  .honor-table th:nth-child(2){width:94px}
+  .honor-table th:last-child{width:55px}
+  .honor-table td:nth-child(2){white-space:normal;overflow-wrap:anywhere}
+  .honor-table .input,.honor-table .btn{padding-inline:5px}
   .trend{height:104px;gap:2px}
   .trend-foot{flex-direction:column;align-items:flex-start;gap:2px}
 }
@@ -1435,6 +1567,7 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 <button id="nav-overview" type="button" aria-current="page"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M6.5 12h3l1.5-4 2 8 1.5-4h3"/></svg>概览</button>
 <button id="nav-members" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1m1-14a3 3 0 0 1 0 6m5 8v-1a4 4 0 0 0-3-3.9"/></svg>成员数据</button>
 <button id="nav-invitations" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16a1 1 0 0 1 1 1v3a2 2 0 0 0 0 4v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a2 2 0 0 0 0-4V7a1 1 0 0 1 1-1Zm10 2.5v1m0 2v1m0 2v1"/></svg>邀请码</button>
+<button id="nav-honors" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v6a4 4 0 0 1-8 0V3Zm0 2H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 2v5m-4 3h8m-6-3h4v3"/></svg>称号规则</button>
 </nav>
 <div class="side-foot"><button id="logout" class="btn side-logout" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m5-12 4 4-4 4m4-4H8"/></svg>安全退出</button></div>
 </aside>
@@ -1462,6 +1595,14 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 <section class="panel ledger"><div class="panel-head"><div><h2>邀请码台账</h2><p>“当前加入”是正在占用名额的成员数。</p></div></div><div class="table-wrap"><table><thead><tr><th>创建时间</th><th>加入 / 容量</th><th class="num">剩余</th><th>有效至</th><th>状态</th><th></th></tr></thead><tbody id="invitation-list"></tbody></table><div id="empty" class="empty" hidden>还没有邀请码，先创建一个。</div></div></section>
 </div>
 </section>
+<section id="view-honors" class="view" hidden>
+<section class="panel honor-panel">
+<div class="panel-head"><div><h2>称号与活动量区间</h2><p>每档包含起点，直到下一档起点之前；第一档固定从 0 开始且不能删除，最后一档没有上限。</p><p class="honor-note">只调区间不影响翻译；改动称号文字后，该称号会按原样显示，不再随界面语言翻译。保存后桌面端刷新排行榜即生效，历史榜单也按新规则显示。</p></div><label class="honor-period">榜单<span class="select-wrap"><select id="honor-period"><option value="today">日榜</option><option value="week">周榜</option></select></span></label></div>
+<div id="honor-editor" hidden><form id="honor-form" novalidate><fieldset id="honor-fields">
+<div class="table-wrap" tabindex="0" role="region" aria-label="称号区间表格，可横向滚动"><table class="honor-table"><thead><tr><th scope="col">起始次数</th><th scope="col">生效区间（次）</th><th scope="col">称号</th><th scope="col">操作</th></tr></thead><tbody id="honor-rows"></tbody></table></div>
+<div class="actions-row honor-actions"><button id="honor-add" class="btn" type="button">添加档位</button><button id="honor-reset" class="btn" type="button">恢复内置称号</button><button id="honor-save" class="btn primary" type="submit">保存规则</button><button id="honor-discard" class="btn" type="button" hidden>放弃修改</button></div>
+</fieldset></form></div><p id="honor-status" class="hint" role="status"></p>
+</section></section>
 <section id="view-member" hidden>
 <div class="detail-head">
 <button id="member-back" class="crumb" type="button">← 成员数据</button>

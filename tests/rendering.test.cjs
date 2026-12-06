@@ -939,6 +939,25 @@ test('leaderboard honors use separate daily and weekly activity ranges',()=>{
   a.window.receiveLeaderboard({...board('unknown'),board:{...board('unknown').board,entries:[{rank:1,member_id:'x',nickname:'X',total:5000}]}});
   assert.equal(honorLabel(a.get('leaderboard-rows').children[0]),'Workhorse Supreme','unknown periods use daily thresholds');
 });
+test('configured leaderboard honor boundaries apply on all loaded pages',()=>{
+  const a=app();
+  const rules=[{min:0,title:'起步'},{min:10,title:'轻快'}];
+  const state=(period,page,totals,honor_rules)=>({profile:{joined:false},board:{period,page,total_pages:2,honor_rules,entries:totals.map((total,index)=>({rank:(page-1)*20+index+1,member_id:`page-${page}-${index}`,nickname:'Member',role:'other',keyboard:total,mouse:0,total}))}});
+  const badges=()=>a.get('leaderboard-rows').children.map(row=>row.children[2].children[0]);
+  const labels=()=>badges().map(badge=>badge.children[1].textContent);
+  a.window.receiveLeaderboard(state('today',1,[11,10,9],rules));
+  assert.deepEqual(labels(),['轻快','轻快','起步']);
+  assert.match(badges()[1].attributes['aria-label'],/轻快/);
+  a.window.receiveLeaderboard(state('today',2,[8],[rules[0],{min:11,title:'新档'}]));
+  assert.deepEqual(labels(),['新档','起步','起步','起步']);
+  a.window.receiveLeaderboardBackground(1,state('today',1,[11],[{min:0,title:'已更新'}]));
+  assert.deepEqual(labels(),['已更新','已更新','已更新','已更新']);
+  a.leaderboardPeriods[1].fire();
+  a.window.receiveLeaderboard(state('week',1,[50,49],[{min:0,title:'周起步'},{min:50,title:'周达人'}]));
+  assert.deepEqual(labels(),['周达人','周起步']);
+  a.window.receiveLeaderboard(state('week',1,[50],[{min:0,title:'周起步'},{min:0,title:'重复'}]));
+  assert.deepEqual(labels(),['Off Work Today?']);
+});
 test('uploaded leaderboard avatars never retain default initials',()=>{
   const a=app();
   a.window.receiveLeaderboard({profile:{joined:true,nickname:'Luo',member_id:'self'},board:{period:'today',entries:[

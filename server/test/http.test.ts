@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildApp } from '../src/app';
+import { createAdminSession } from '../src/admin';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { hashSecret, shanghaiDate } from '../src/domain';
 import { pool } from '../src/db';
 
@@ -92,6 +96,59 @@ test('leaderboard paginates 20 per page and pins the self entry when ranked beyo
     await app.close();
   } finally {
     (pool as any).query = originalQuery;
+  }
+});
+
+test('admin honor rules validate, persist by period and refresh independently of cached rank data', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'clickpulse-honors-'));
+  const originalQuery = pool.query, originalHash = process.env.ADMIN_PASSWORD_HASH;
+  const secret = 'temporary-test-secret';
+  process.env.ADMIN_PASSWORD_HASH = secret;
+  const headers = { cookie: `clickpulse_admin=${createAdminSession(secret)}`, origin: (process.env.PUBLIC_BASE || 'https://clickpulse.fangdutex.cn').replace(/\/$/, '') };
+  let queries = 0;
+  (pool as any).query = async () => {
+    queries++;
+    return { rows: [{ id: 'one', nickname: 'Member', avatar_file: null, role: 'other', keyboard: '7', mouse: '3' }] };
+  };
+  const app = buildApp({ honorDirectory: directory });
+  const nextApp = buildApp({ honorDirectory: directory });
+  const path = '/admin/api/honors/today';
+  try {
+    assert.equal((await app.inject({ url: path })).statusCode, 401);
+    const initial = (await app.inject({ url: path, headers })).json();
+    const weekly = (await app.inject({ url: '/admin/api/honors/week', headers })).json();
+    const originalBoard = (await app.inject({ url: '/api/v1/leaderboard?period=today' })).json();
+    const tiers = [{ min: 0, title: '起步' }, { min: 10, title: '轻快' }];
+    const update = { method: 'PUT' as const, url: path, headers, payload: { revision: initial.revision, tiers } };
+    assert.equal((await app.inject({ ...update, headers: { origin: headers.origin } })).statusCode, 401);
+    assert.equal((await app.inject({ ...update, headers: { ...headers, origin: 'https://other.example' } })).statusCode, 403);
+    for (const invalid of [[], [{ min: 1, title: '起步' }], [...tiers, { min: 10, title: '重复' }], [{ min: '0', title: '起步' }], [{ min: 0, title: ' ' }], Array.from({ length: 33 }, (_, index) => ({ min: index, title: '档' + index })), [{ min: 0, title: '长'.repeat(41) }], [{ min: 0, title: '左右\u202e倒序' }], [{ min: 0, title: 'x', extra: true }]]) {
+      assert.equal((await app.inject({ ...update, payload: { ...update.payload, tiers: invalid } })).statusCode, 400);
+    }
+    assert.equal((await app.inject(update)).statusCode, 200);
+    assert.equal((await app.inject(update)).statusCode, 409);
+    const board = await app.inject({ url: '/api/v1/leaderboard?period=today' });
+    assert.equal(board.headers['cache-control'], 'no-store');
+    assert.deepEqual(board.json().entries, originalBoard.entries);
+    assert.deepEqual(board.json().honor_rules, tiers);
+    assert.equal(queries, 1);
+    assert.deepEqual((await nextApp.inject({ url: path, headers })).json().tiers, tiers);
+    assert.deepEqual((await nextApp.inject({ url: '/admin/api/honors/week', headers })).json(), weekly);
+    await writeFile(join(directory, 'today.json'), '[]');
+    const corrupt = (await nextApp.inject({ url: '/api/v1/leaderboard?period=today' })).json();
+    assert.equal(corrupt.honor_rules.length, 6);
+    assert.deepEqual(corrupt.honor_rules[0], { min: 0, title: '今天不上班？', key: 'focused' });
+    const repair = (await nextApp.inject({ url: path, headers })).json();
+    assert.deepEqual(repair.tiers.slice(0, 2), [{ min: 0, title: '今天不上班？' }, { min: 1000, title: '直接耍起！' }]);
+    const repaired = await nextApp.inject({ method: 'PUT', url: path, headers, payload: { revision: repair.revision, tiers: repair.tiers } });
+    assert.equal(repaired.statusCode, 200);
+  } finally {
+    await app.close();
+    await nextApp.close();
+    (pool as any).query = originalQuery;
+    if (originalHash === undefined) delete process.env.ADMIN_PASSWORD_HASH;
+    else process.env.ADMIN_PASSWORD_HASH = originalHash;
+    await rm(directory, { recursive: true, force: true });
   }
 });
 

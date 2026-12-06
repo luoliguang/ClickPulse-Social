@@ -106,6 +106,9 @@ pub struct Board {
     pub total_pages: u64,
     #[serde(default)]
     pub self_entry: Option<Entry>,
+    // The WebView validates optional display rules separately from the board data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub honor_rules: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -780,13 +783,16 @@ mod tests {
         assert_eq!(legacy.page, 0);
         assert_eq!(legacy.total_pages, 0);
         assert!(legacy.self_entry.is_none());
+        assert!(legacy.honor_rules.is_none());
         let paged: Board = serde_json::from_str(
-            r##"{"period":"today","starts_on":"2026-11-22","ends_on":"2026-11-22","entries":[],"self_rank":3,"page":1,"page_size":20,"total_entries":57,"total_pages":3,"self_entry":{"rank":3,"member_id":"m1","nickname":"Luo","role":"developer","avatar":{"url":null,"initial":"L","color":"#2563eb"},"keyboard":10,"mouse":2,"total":12,"is_self":true}}"##,
+            r##"{"period":"today","starts_on":"2026-11-22","ends_on":"2026-11-22","entries":[],"self_rank":3,"page":1,"page_size":20,"total_entries":57,"total_pages":3,"self_entry":{"rank":3,"member_id":"m1","nickname":"Luo","role":"developer","avatar":{"url":null,"initial":"L","color":"#2563eb"},"keyboard":10,"mouse":2,"total":12,"is_self":true},"honor_rules":[{"min":0,"title":"起步"}]}"##,
         )
         .unwrap();
         assert_eq!(paged.page_size, 20);
         assert_eq!(paged.total_entries, 57);
-        assert_eq!(paged.self_entry.unwrap().rank, 3);
+        assert_eq!(paged.self_entry.as_ref().unwrap().rank, 3);
+        let webview_payload = serde_json::to_value(&paged).unwrap();
+        assert_eq!(webview_payload["honor_rules"][0]["title"], "起步");
     }
     #[test]
     fn legacy_member_payload_does_not_claim_activity_support() {

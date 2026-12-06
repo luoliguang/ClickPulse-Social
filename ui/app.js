@@ -271,10 +271,16 @@ const LEADERBOARD_HONOR_ICONS={
   coffee:[['path',{d:'M5 8h12v6a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5Z'}],['path',{d:'M17 10h1.5a2.5 2.5 0 0 1 0 5H17M8 4c1 1 .1 2 0 3m4-3c1 1 .1 2 0 3'}]]
 };
 function leaderboardRoleLabel(role){return t('leaderboard.role.'+(role||'other'));}
-function leaderboardHonor(total,period){
-  const activity=Number(total),honors=LEADERBOARD_HONORS[period]||LEADERBOARD_HONORS.today;
-  if(!Number.isFinite(activity)||activity<0)return LEADERBOARD_HONOR_FALLBACK;
-  return honors.find(item=>activity>=item.min)||LEADERBOARD_HONOR_FALLBACK;
+function leaderboardHonorRules(board){
+  const defaults=LEADERBOARD_HONORS[board?.period]||LEADERBOARD_HONORS.today;
+  const rules=board?.honor_rules;
+  if(!Array.isArray(rules)||!rules.length||rules.length>32||!rules.every((rule,index)=>
+    Number.isSafeInteger(rule?.min)&&(index===0?rule.min===0:rule.min>rules[index-1].min)&&
+    typeof rule.title==='string'&&rule.title.trim()&&rule.title.length<=40))return defaults;
+  return rules.slice().reverse().map(({min,title,key})=>{
+    const style=defaults.find(item=>item.key===key);
+    return {...(style||LEADERBOARD_HONOR_FALLBACK),min,title:style?t(`leaderboard.honor.${style.key}`):title};
+  });
 }
 function leaderboardHonorIcon(name){
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
@@ -348,6 +354,7 @@ function renderLeaderboard(){
   }
   const rendered=(board?.entries||[]).slice();
   if(board?.self_entry&&!rendered.some(entry=>entry.member_id===board.self_entry.member_id))rendered.push(board.self_entry);
+  const honors=leaderboardHonorRules(board);
   const rows=rendered.map(entry=>{
     const selfRow=!!entry.is_self||entry.member_id===profile.member_id;
     const row=document.createElement('tr');row.classList.toggle('leaderboard-self',selfRow);
@@ -359,7 +366,7 @@ function renderLeaderboard(){
     wrap.className='leaderboard-member';avatar.className='leaderboard-avatar';leaderboardAvatar(avatar,entry.avatar,entry.nickname);name.className='leaderboard-member-name';name.textContent=entry.nickname;
     if(selfRow){const you=document.createElement('span');you.className='leaderboard-you';you.textContent=t('leaderboard.you');name.append(' ',you);}
     role.className='leaderboard-role';role.textContent=leaderboardRoleLabel(entry.role);wrap.append(avatar,name,role);member.append(wrap);
-    const totalValue=Number(entry.total),honor=leaderboardHonor(totalValue,board?.period),honorCell=document.createElement('td'),honorBadge=document.createElement('span'),honorLabel=document.createElement('span'),honorTitle=t(`leaderboard.honor.${honor.key}`),honorTooltip=t('leaderboard.honor_tooltip',{title:honorTitle,total:Number.isFinite(totalValue)&&totalValue>=0?n(totalValue):'—',rank:Number.isFinite(rankValue)?n(rankValue):'—'});
+    const totalValue=Number(entry.total),honor=honors.find(item=>totalValue>=item.min)||LEADERBOARD_HONOR_FALLBACK,honorCell=document.createElement('td'),honorBadge=document.createElement('span'),honorLabel=document.createElement('span'),honorTitle=honor.title??t(`leaderboard.honor.${honor.key}`),honorTooltip=t('leaderboard.honor_tooltip',{title:honorTitle,total:Number.isFinite(totalValue)&&totalValue>=0?n(totalValue):'—',rank:Number.isFinite(rankValue)?n(rankValue):'—'});
     honorCell.className='leaderboard-honor-cell';honorBadge.className=`leaderboard-honor-badge leaderboard-honor-${honor.tone}`;honorBadge.dataset.tooltip=honorTooltip;honorBadge.setAttribute('role','img');honorBadge.setAttribute('aria-label',honorTooltip);honorLabel.className='leaderboard-honor-label';honorLabel.textContent=honorTitle;honorBadge.append(leaderboardHonorIcon(honor.icon),honorLabel);honorCell.append(honorBadge);
     if(joined&&!profile.demo&&activitySupported){row.classList.toggle('leaderboard-clickable',true);row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-label',`${t('leaderboard.activity_title')}: ${entry.nickname}`);row.addEventListener('click',()=>openLeaderboardActivity(entry));row.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openLeaderboardActivity(entry);}});}
     const keyboard=document.createElement('td'),mouse=document.createElement('td'),sum=document.createElement('td');keyboard.className='leaderboard-number';mouse.className='leaderboard-number';sum.className='leaderboard-number leaderboard-total-cell';keyboard.textContent=n(entry.keyboard);mouse.textContent=n(entry.mouse);sum.textContent=n(entry.total);row.append(rank,member,honorCell,keyboard,mouse,sum);return row;
@@ -390,6 +397,7 @@ window.receiveLeaderboard=(requestId,state)=>{
     leaderboardState.board.total_pages=incoming.board.total_pages;
     leaderboardState.board.self_rank=incoming.board.self_rank;
     leaderboardState.board.self_entry=incoming.board.self_entry;
+    leaderboardState.board.honor_rules=incoming.board.honor_rules;
     leaderboardState.profile=incoming.profile;
   }else{
     leaderboardState=incoming;
@@ -408,7 +416,13 @@ window.receiveLeaderboardBackground=(requestId,state)=>{
   announceSyncRejected(state);
   if(requestId<=leaderboardBackgroundRequestId||leaderboardBusy||(state.board?.period&&state.board.period!==leaderboardPeriod))return;
   leaderboardBackgroundRequestId=requestId;
-  if(leaderboardPage>1)return;
+  if(leaderboardPage>1){
+    const board=leaderboardState.board;
+    if(board&&state.board&&JSON.stringify(board.honor_rules)!==JSON.stringify(state.board.honor_rules)){
+      board.honor_rules=state.board.honor_rules;renderLeaderboard();
+    }
+    return;
+  }
   const incoming=applyDemoLeaderboardRole(state);
   if(incoming.profile?.joined){
     for(const key of ['activity_supported','activity_visible'])if(incoming.profile[key]===undefined&&leaderboardState.profile?.[key]!==undefined)incoming.profile[key]=leaderboardState.profile[key];
