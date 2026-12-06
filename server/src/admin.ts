@@ -762,12 +762,12 @@ $('logout').addEventListener('click',async()=>{try{await api('/admin/api/session
 $('login-form').addEventListener('submit',async event=>{
   event.preventDefault();
   const button=$('login-button'),password=$('password');
-  clearLoginError();button.disabled=true;button.textContent='登录中…';button.classList.add('spinning');
+  clearLoginError();button.disabled=true;button.textContent='登录中…';button.classList.add('spinning');button.setAttribute('aria-busy','true');
   try{
     await api('/admin/api/session',{method:'POST',body:JSON.stringify({password:password.value})});
     password.value='';showDashboard();showView('overview');setHash('',true);
   }catch(error){showLoginError(loginFailure(error));password.focus();password.select();}
-  finally{button.disabled=false;button.textContent='登录';button.classList.remove('spinning');}
+  finally{button.disabled=false;button.textContent='登录';button.classList.remove('spinning');button.removeAttribute('aria-busy');}
 });
 $('password').addEventListener('input',()=>{if(!$('login-error').hidden)clearLoginError();});
 $('generate-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('generate-button');button.disabled=true;button.textContent='生成中…';try{const data=await api('/admin/api/invitations',{method:'POST',body:JSON.stringify({max_uses:Number($('max-uses').value),valid_days:$('valid-days').value==='permanent'?'permanent':Number($('valid-days').value),count:Number($('count').value)})});showCodes(data.codes);toast('邀请码已生成。原始邀请码只显示这一次，请立即保存。');await loadInvitations();}catch(error){toast(error.message,true);}finally{button.disabled=false;button.textContent='生成邀请码';}});
@@ -1121,27 +1121,64 @@ th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
 .toast.error{background:var(--danger);color:var(--danger-fg)}
 /* ---------- admin sign-in ---------- */
 .login{
-  --login-navy:#142d53;--brand:#2154c9;--brand-hover:#1746b3;--control:#c1cbdb;--muted:#51607a;
-  display:grid;grid-template-columns:minmax(0,48fr) minmax(0,52fr);min-height:100vh;min-height:100dvh;background:var(--surface)
+  --login-navy:#10294a;--login-navy-deep:#081a31;--login-ink:#f4f8ff;--login-soft:#a9c2e0;--login-line:rgba(157,190,232,.16);--login-wash:rgba(231,239,250,.72);
+  --brand:#2154c9;--brand-hover:#1746b3;--control:#7b899d;--muted:#58667e;
+  display:grid;grid-template-columns:minmax(0,45fr) minmax(0,55fr);min-height:100vh;min-height:100dvh;background:var(--surface)
 }
-.login-aside{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;gap:22px;padding:clamp(24px,4.3vw,58px);background:var(--login-navy);color:#f2f7ff}
-.login-brand{display:flex;align-items:center;gap:11px}
-.login-brand .mark{width:40px;height:40px;border-radius:11px;background:#c3dbff;color:#182f54;box-shadow:none}
-.login-brand .mark svg{width:23px;height:23px;stroke-width:1.7}
-.login-brand strong{display:block;font-size:18px;line-height:1.1;letter-spacing:-.025em}
-.login-brand div span,.login-foot{margin:0;color:#b5c8e4;font-size:12px}
-.login-signal{display:block;width:100%;height:clamp(185px,26vw,290px);fill:none;stroke-linecap:round;stroke-linejoin:round}
-.login-main{display:flex;align-items:center;justify-content:center;padding:48px 42px}
-.login-form{display:grid;width:min(100%,402px);gap:16px}
-.login-form h1{margin:0;font-size:38px;line-height:1.18;letter-spacing:-.035em}
-.login-hint{margin:-8px 0 4px;color:var(--muted);font-size:14px}
-.login-help{margin:-3px 0 0;color:var(--muted);font-size:12px}
-.login-form .field{gap:7px;font-size:14px;font-weight:600}
-.login-form .input{height:50px;padding-inline:13px;border-radius:8px;font-size:16px}
-.login-form .input[aria-invalid="true"]{border-color:var(--danger);box-shadow:0 0 0 3px var(--danger-soft)}
-.login-form .btn{width:100%;min-height:50px;font-size:15.5px;font-weight:600}
-.login-error{display:flex;gap:8px;margin:0;color:var(--danger);font-size:13.5px;line-height:1.55}
+.login-aside{
+  position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;gap:clamp(24px,4vh,48px);padding:clamp(26px,4.2vw,58px);color:var(--login-ink);
+  background:
+    radial-gradient(58% 46% at 8% 0%,rgba(91,143,222,.22),transparent 62%),
+    radial-gradient(52% 46% at 96% 92%,rgba(58,168,182,.15),transparent 68%),
+    linear-gradient(155deg,var(--login-navy) 0%,var(--login-navy-deep) 100%)
+}
+.login-aside::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;opacity:.9;
+  background-image:linear-gradient(to right,var(--login-line) 1px,transparent 1px),linear-gradient(to bottom,var(--login-line) 1px,transparent 1px);
+  background-size:clamp(34px,4.4vw,52px) clamp(34px,4.4vw,52px);background-position:center;
+  mask-image:radial-gradient(83% 68% at 46% 49%,#000 23%,rgba(0,0,0,.55) 55%,transparent 88%)
+}
+.login-aside::after{content:"";position:absolute;z-index:0;top:-20%;bottom:-20%;left:-46%;width:42%;pointer-events:none;
+  background:linear-gradient(90deg,transparent,rgba(168,203,255,.05) 45%,rgba(196,224,255,.085) 50%,transparent);
+  animation:login-scan 19s ease-in-out infinite
+}
+@keyframes login-scan{0%{transform:translateX(0) skewX(-14deg)}55%,100%{transform:translateX(350%) skewX(-14deg)}}
+.login-aside>*{position:relative;z-index:1}
+.login-brand{display:flex;align-items:center;gap:12px;animation:login-rise .6s .04s cubic-bezier(.2,.7,.3,1) both}
+.login-brand .mark{width:42px;height:42px;border-radius:12px;background:linear-gradient(160deg,#dceaff,#b6d0f7);color:#122a4c;box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 10px 24px -14px rgba(0,0,0,.6)}
+.login-brand .mark svg{width:24px;height:24px;stroke-width:1.6}
+.login-brand strong{display:block;font-size:18.5px;line-height:1.1;letter-spacing:-.025em}
+.login-brand div span{display:block;margin-top:3px;color:var(--login-soft);font-size:11.5px;letter-spacing:.04em}
+.login-signal{display:block;width:100%;height:auto;margin-block:auto;fill:none;stroke-linecap:round;stroke-linejoin:round;animation:login-rise .7s .12s cubic-bezier(.2,.7,.3,1) both}
+.signal-line{fill:none;stroke:url(#pulse-stroke);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.signal-echo{fill:none;stroke:#69c9d2;stroke-width:1.5;opacity:.4;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.signal-energy,.signal-orb{stroke:#edf6ff;animation:signal-trace 9s linear infinite}
+.signal-energy{stroke-width:3.5;stroke-dasharray:28 972;opacity:.58}
+.signal-orb{stroke-width:6;stroke-dasharray:.1 999.9;stroke-dashoffset:-28;animation-name:signal-head}
+@keyframes signal-head{to{stroke-dashoffset:-1028}}
+@keyframes signal-trace{to{stroke-dashoffset:-1000}}
+.signal-node-ring{fill:none;stroke:#b7d3ff;stroke-width:1.2;opacity:.5;transform-box:fill-box;transform-origin:center;animation:signal-pulse 5.2s ease-out infinite}
+.signal-node-core{fill:#f2f8ff}
+@keyframes signal-pulse{0%{transform:scale(.5);opacity:.55}70%,100%{transform:scale(1.6);opacity:0}}
+.login-foot{margin:0;color:var(--login-soft);font-size:11.5px;letter-spacing:.02em;animation:login-rise .6s .1s cubic-bezier(.2,.7,.3,1) both}
+@keyframes login-rise{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+.login-main{position:relative;display:flex;align-items:center;justify-content:center;padding:clamp(32px,6vw,76px);background:radial-gradient(120% 80% at 100% 0%,var(--login-wash),transparent 58%),var(--surface)}
+.login-form{display:grid;width:min(100%,398px);gap:0}
+.login-form h1{margin:0;font-size:clamp(34px,3.4vw,41px);line-height:1.14;font-weight:600;letter-spacing:-.04em;text-wrap:balance;animation:login-rise .6s .1s cubic-bezier(.2,.7,.3,1) both}
+.login-hint{margin:12px 0 30px;color:var(--muted);font-size:14.5px;line-height:1.65;animation:login-rise .6s .15s cubic-bezier(.2,.7,.3,1) both}
+.login-help{margin:16px 0 0;color:var(--muted);font-size:12px;line-height:1.6;animation:login-rise .6s .32s cubic-bezier(.2,.7,.3,1) both}
+.login-form .field{gap:8px;margin-bottom:18px;font-size:13px;font-weight:600;letter-spacing:.01em;animation:login-rise .6s .2s cubic-bezier(.2,.7,.3,1) both}
+.login-form .input{height:52px;padding-inline:15px;border-radius:10px;font-size:16px;background:var(--surface);border-color:var(--control);box-shadow:inset 0 1px 2px rgba(16,24,40,.04);caret-color:var(--brand);transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease}
+.login-form .input:hover{border-color:var(--muted)}
+.login-form .input:focus{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft),inset 0 1px 2px rgba(16,24,40,.03);outline:none}
+.login-form .input:is(:user-invalid,[aria-invalid="true"]){border-color:var(--danger);box-shadow:0 0 0 3px var(--danger-soft)}
+.login-form .btn{position:relative;width:100%;min-height:52px;margin-top:2px;border-radius:10px;font-size:15.5px;font-weight:600;letter-spacing:.01em;box-shadow:0 1px 2px rgba(16,24,40,.16),inset 0 1px 0 rgba(255,255,255,.16);transition:background-color .16s ease,border-color .16s ease,box-shadow .16s ease,transform .1s ease;animation:login-rise .6s .26s cubic-bezier(.2,.7,.3,1) backwards}
+.login-form .btn.primary:not(:disabled):hover{box-shadow:0 8px 20px -10px rgba(33,84,201,.65),inset 0 1px 0 rgba(255,255,255,.2)}
+.login-form .btn.primary:not(:disabled):active{box-shadow:0 1px 2px rgba(16,24,40,.2),inset 0 1px 2px rgba(0,0,0,.12)}
+.login-form .btn.spinning{opacity:.9;cursor:progress}
+.login-form .btn.spinning::before{position:absolute;right:calc(50% + 37px);top:50%;margin-top:-6.5px;border-color:transparent;border-top-color:currentColor;border-right-color:currentColor}
+.login-error{display:flex;gap:8px;margin:0 0 16px;color:var(--danger);font-size:13px;font-weight:500;line-height:1.55;animation:login-error-in .22s ease-out}
 .login-error::before{content:"!";display:grid;place-items:center;flex:none;width:15px;height:15px;margin-top:2px;border:1.5px solid currentColor;border-radius:50%;font-size:10px;font-weight:700;line-height:1}
+@keyframes login-error-in{from{opacity:0;transform:translateY(-3px)}}
 
 /* ---------- member detail ---------- */
 .detail-head{display:grid;gap:14px}
@@ -1280,10 +1317,12 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 }
 @media(max-width:860px){
   .login{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-  .login-aside{min-height:126px;padding:21px 24px 18px;justify-content:flex-start}
-  .login-signal{position:absolute;z-index:-1;right:-34px;bottom:0;width:51%;height:100%;opacity:.66}
-  .login-main{align-items:flex-start;padding:31px 24px 42px}
-  .login-form h1{font-size:32px}
+  .login-aside{min-height:132px;padding:22px 24px 20px;justify-content:space-between;gap:14px}
+  .login-signal{position:absolute;right:-12px;bottom:4px;z-index:0;width:49%;height:100px;margin:0;pointer-events:none;opacity:.72}
+  .signal-line{stroke-width:3.5}
+  .login-main{align-items:flex-start;padding:38px 24px 48px}
+  .login-form h1{font-size:clamp(32px,8vw,36px)}
+  .login-hint{margin-bottom:26px}
 }
 @media(max-width:680px){
   .kpi{padding-inline:12px}
@@ -1341,7 +1380,7 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
   --shadow-2:0 18px 40px -20px rgba(0,0,0,.7);
   color-scheme:dark;
 }
-  .login{--login-navy:#101d36;--surface:#192438;--muted:#afbed6;--control:#52627a;--brand:#a1bdff;--brand-hover:#b4cbff;--brand-fg:#14213b}
+  .login{--login-navy:#0a1730;--login-navy-deep:#070f1f;--login-soft:#9fb6d4;--login-line:rgba(150,184,226,.11);--login-wash:rgba(41,60,92,.3);--surface:#101722;--muted:#9aa8bb;--control:#65758d;--brand:#a9c3ff;--brand-hover:#c0d4ff;--brand-fg:#0d1728}
   .pill.active{border-color:#1d4d31}
   .pill.full{border-color:#4a3a12}
   .pill.revoked{border-color:#5a2226}
@@ -1352,17 +1391,29 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
   .select-wrap select::picker(select){transition:none}
   *{transition:none!important;animation:none!important}
   .btn:not(:disabled):active{transform:none}
+  .login-aside::after,.login-form .btn.spinning::before,.signal-node-ring,.signal-energy,.signal-orb{display:none}
 }
 </style></head>
 <body>
 <main id="login" class="login" aria-labelledby="login-title" hidden>
   <aside class="login-aside">
     <div class="login-brand"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></span><div><strong>ClickPulse</strong><span>排行榜管理台</span></div></div>
-    <svg class="login-signal" viewBox="0 0 500 240" aria-hidden="true" focusable="false">
-      <path stroke="#8daacb" opacity=".26" d="M0 18H500M0 69H500M0 120H500M0 171H500M0 222H500M25 0V240M75 0V240M125 0V240M175 0V240M225 0V240M275 0V240M325 0V240M375 0V240M425 0V240M475 0V240"/>
-      <path stroke="#78d7db" stroke-width="2.4" d="M0 157C34 157 44 126 69 126S105 156 130 156 165 139 188 139 222 181 248 181 278 114 307 114 347 147 372 147 394 133 418 133 449 157 477 157H500"/>
-      <path stroke="#9ebeff" stroke-width="3" d="M0 108H60L71 84 84 119 96 108H138L154 75 170 129 184 108H220L243 58 265 157 284 108H322L335 80 348 122 360 108H402L420 72 437 127 455 108H500"/>
-      <circle fill="#e4eeff" cx="243" cy="58" r="5"/>
+    <svg class="login-signal" viewBox="0 52 560 200" aria-hidden="true" focusable="false">
+        <defs>
+          <path id="signal-path" pathLength="1000" d="M6 166C40 166 56 150 84 150C112 150 126 170 156 170C186 170 202 152 226 152L240 152L254 84L272 213L288 142L302 152C322 152 336 138 358 138C380 138 394 158 418 158C442 158 456 144 478 144C500 144 514 160 534 160H554"/>
+          <linearGradient id="pulse-stroke" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6d9bea"/><stop offset=".55" stop-color="#a8c8ff"/><stop offset="1" stop-color="#6fd0d6"/></linearGradient>
+          <radialGradient id="signal-glow"><stop offset="0" stop-color="#a9ccff" stop-opacity=".22"/><stop offset=".6" stop-color="#a9ccff" stop-opacity=".08"/><stop offset="1" stop-color="#a9ccff" stop-opacity="0"/></radialGradient>
+          <linearGradient id="signal-fade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000"/><stop offset=".07" stop-color="#fff"/><stop offset=".93" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+          <mask id="signal-mask"><rect width="560" height="280" fill="url(#signal-fade)"/></mask>
+        </defs>
+        <ellipse cx="254" cy="114" rx="132" ry="61" fill="url(#signal-glow)"/>
+        <g mask="url(#signal-mask)">
+          <path class="signal-echo" d="M6 192C40 192 62 174 98 174C134 174 154 196 190 196C220 196 238 180 262 180C286 180 302 198 328 198C354 198 372 180 400 180C428 180 446 196 472 196C498 196 516 182 540 182H554"/>
+          <use href="#signal-path" class="signal-line"/>
+          <use href="#signal-path" class="signal-energy"/>
+          <use href="#signal-path" class="signal-orb"/>
+          <circle class="signal-node-ring" cx="254" cy="84" r="9"/><circle class="signal-node-core" cx="254" cy="84" r="3.4"/>
+        </g>
     </svg>
     <p class="login-foot">仅限授权管理员访问</p>
   </aside>
