@@ -115,20 +115,62 @@ const createRangeFilter=(onChange,initialDays)=>{
   const select=document.createElement('select');select.setAttribute('aria-label','日期范围');
   for(const [value,label] of [['7','近 7 天'],['14','近 14 天'],['30','近 30 天'],['90','近 90 天'],['custom','自定义范围']]){const option=document.createElement('option');option.value=value;option.textContent=label;select.append(option);}
   selectWrap.append(select);wrap.append(selectWrap);
-  const start=document.createElement('input');start.type='date';start.className='input range-date';start.setAttribute('aria-label','开始日期');start.max=todayShanghai();start.hidden=true;
-  const sep=document.createElement('span');sep.className='range-sep';sep.textContent='→';sep.hidden=true;
-  const end=document.createElement('input');end.type='date';end.className='input range-date';end.setAttribute('aria-label','结束日期');end.max=todayShanghai();end.hidden=true;
-  const apply=document.createElement('button');apply.type='button';apply.className='btn sm range-apply';apply.textContent='应用';apply.hidden=true;
-  wrap.append(start,sep,end,apply);
-  const sync=()=>{const custom=select.value==='custom';start.hidden=sep.hidden=end.hidden=apply.hidden=!custom;if(!custom){start.value='';end.value='';}};
-  const emit=()=>onChange();
-  select.value=String(initialDays);
-  select.addEventListener('change',()=>{sync();if(select.value!=='custom')emit();});
-  apply.addEventListener('click',()=>{if(!start.value||!end.value){toast('请选择开始和结束日期',true);return;}if(start.value>end.value){toast('开始日期不能晚于结束日期',true);return;}emit();});
-  const maybeEmit=()=>{if(start.value&&end.value&&start.value<=end.value)emit();};
-  start.addEventListener('change',maybeEmit);end.addEventListener('change',maybeEmit);
-  sync();
-  return {el:wrap,query:()=>select.value==='custom'?'start='+encodeURIComponent(start.value)+'&end='+encodeURIComponent(end.value):'days='+select.value,reset:()=>{select.value=String(initialDays);sync();}};
+  const edit=document.createElement('button');edit.type='button';edit.className='btn range-edit';edit.hidden=true;
+  const dialog=document.createElement('dialog');dialog.className='range-calendar';dialog.setAttribute('aria-label','自定义日期范围');
+  dialog.innerHTML='<h3>自定义日期范围</h3><div class="range-ends"><button type="button" data-end="start">开始日期<strong></strong></button><button type="button" data-end="end">结束日期<strong></strong></button></div><div class="month-nav"><button type="button" class="btn" aria-label="上个月">‹</button><input type="month" aria-label="显示月份"><button type="button" class="btn" aria-label="下个月">›</button></div><div class="weekdays" aria-hidden="true">'+Array.from('一二三四五六日',day=>'<span>'+day+'</span>').join('')+'</div><div class="calendar-days"></div><footer><small>最多 90 天</small><button type="button" class="btn cancel">取消</button><button type="button" class="btn primary apply">应用</button></footer>';
+  wrap.append(edit,dialog);
+  let preset=String(initialDays),applied=null,draft,endpoint,month;
+  const monthInput=dialog.querySelector('input'),grid=dialog.querySelector('.calendar-days');
+  const [prev,next]=dialog.querySelectorAll('.month-nav button');
+  const shiftDay=(iso,offset)=>new Date(Date.parse(iso+'T00:00:00Z')+offset*86400000).toISOString().slice(0,10);
+  function draw(){
+    const today=todayShanghai(),first=new Date(month+'-01T00:00:00Z');
+    monthInput.value=month;monthInput.max=today.slice(0,7);next.disabled=month>=monthInput.max;
+    for(const button of dialog.querySelectorAll('[data-end]')){
+      const key=button.dataset.end;button.setAttribute('aria-pressed',String(key===endpoint));button.querySelector('strong').textContent=draft[key]||'请选择';
+    }
+    const count=new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+1,0)).getUTCDate();
+    const focusDate=draft[endpoint]||draft.start;
+    grid.replaceChildren();
+    for(let i=1;i<=count;i++){
+      const iso=month+'-'+String(i).padStart(2,'0'),button=document.createElement('button');
+      button.type='button';button.textContent=String(i);button.dataset.date=iso;button.tabIndex=iso===focusDate?0:-1;button.setAttribute('aria-label',iso);if(iso===today)button.setAttribute('aria-current','date');
+      button.disabled=iso>today||(endpoint==='end'&&(iso<draft.start||iso>shiftDay(draft.start,89)));
+      if(i===1)button.style.gridColumnStart=String((first.getUTCDay()+6)%7+1);
+      if(iso===draft.start||iso===draft.end)button.className='selected';else if(iso>draft.start&&iso<draft.end)button.className='in-range';
+      grid.append(button);
+    }
+    if(!grid.querySelector('[tabindex="0"]')){const firstEnabled=grid.querySelector('button:not(:disabled)');if(firstEnabled)firstEnabled.tabIndex=0;}
+    const span=draft.start&&draft.end?Math.round((Date.parse(draft.end)-Date.parse(draft.start))/86400000)+1:0;
+    dialog.querySelector('footer small').textContent=span?'已选 '+span+' 天 · 最多 90 天':'最多 90 天';
+    dialog.querySelector('.apply').disabled=!draft.end;
+  }
+  function open(){
+    const today=todayShanghai();draft=applied?{...applied}:{start:shiftDay(today,1-Number(preset)),end:today};
+    endpoint='start';month=draft.start.slice(0,7);draw();dialog.showModal();grid.querySelector('[tabindex="0"]')?.focus();
+  }
+  function moveMonth(offset){const date=new Date(month+'-01T00:00:00Z');date.setUTCMonth(date.getUTCMonth()+offset);month=date.toISOString().slice(0,7);draw();}
+  prev.onclick=()=>moveMonth(-1);next.onclick=()=>moveMonth(1);
+  monthInput.onchange=()=>{if(/^\d{4}-\d{2}$/.test(monthInput.value)&&monthInput.validity.valid)month=monthInput.value;draw();};
+  for(const button of dialog.querySelectorAll('[data-end]'))button.onclick=()=>{endpoint=button.dataset.end;month=(draft[endpoint]||draft.start).slice(0,7);draw();};
+  grid.onclick=event=>{
+    const iso=event.target.dataset.date;if(!iso)return;
+    if(endpoint==='start'){draft.start=iso;draft.end='';endpoint='end';}else draft.end=iso;
+    draw();const next=grid.querySelector('[data-date="'+iso+'"]');next.tabIndex=0;next.focus();
+  };
+  grid.addEventListener('keydown',event=>{
+    const focused=event.target.closest('[data-date]');if(!focused)return;
+    const offsets={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};if(!Object.hasOwn(offsets,event.key))return;
+    event.preventDefault();const target=shiftDay(focused.dataset.date,offsets[event.key]);if(target>todayShanghai()||(endpoint==='end'&&(target<draft.start||target>shiftDay(draft.start,89))))return;
+    if(target.slice(0,7)!==month)month=target.slice(0,7);draw();const next=grid.querySelector('[data-date="'+target+'"]');next.tabIndex=0;next.focus();
+  });
+  dialog.querySelector('.apply').onclick=()=>{applied={...draft};preset='custom';edit.textContent=(draft.start.slice(0,4)===draft.end.slice(0,4)?draft.start.slice(5):draft.start)+' – '+draft.end.slice(5);edit.title=draft.start+' 至 '+draft.end;edit.hidden=false;dialog.close();onChange();};
+  dialog.querySelector('.cancel').onclick=()=>dialog.close();
+  dialog.addEventListener('keydown',event=>{if(event.key==='Escape')event.stopPropagation();});
+  dialog.addEventListener('close',()=>{select.value=preset;(applied?edit:select).focus();});
+  edit.onclick=open;select.value=preset;
+  select.onchange=()=>{if(select.value==='custom'){open();return;}preset=select.value;applied=null;edit.hidden=true;onChange();};
+  return {el:wrap,query:()=>applied?'start='+applied.start+'&end='+applied.end:'days='+preset,reset:()=>{preset=String(initialDays);applied=null;select.value=preset;edit.hidden=true;}};
 };
 const loginFailure=error=>error.status===401?'密码不正确，请重新输入。':error.status===429?'尝试次数过多，请稍后再试。':error.status===403?'请从管理台地址重新登录。':'登录失败：'+error.message;
 const clearLoginError=()=>{$('login-error').hidden=true;$('login-error').textContent='';$('password').removeAttribute('aria-invalid');};
@@ -160,20 +202,24 @@ function showView(name){
 }
 
 /* ---------------- overview ---------------- */
-function statCard(label,value,hint){const card=document.createElement('div');card.className='kpi';const name=document.createElement('span');name.textContent=label;const number=document.createElement('strong');number.textContent=value;card.append(name,number);if(hint){const small=document.createElement('small');small.textContent=hint;card.append(small);}return card;}
+function statCard(label,value,hint,onClick){const card=document.createElement(onClick?'button':'div');if(onClick){card.type='button';card.onclick=onClick;}card.className='kpi';const name=document.createElement('span');name.textContent=label;const number=document.createElement('strong');number.textContent=value;card.append(name,number);if(hint){const small=document.createElement('small');small.textContent=hint;card.append(small);}return card;}
+let overviewRequest=0;
 async function loadOverview(){
+  const request=++overviewRequest;
   try{
     const data=await api('/admin/api/overview?'+overviewFilter.query());
+    if(request!==overviewRequest)return;
     const cards=$('overview-kpis');cards.replaceChildren(
       statCard('成员总数',formatCount(data.members),'今日活跃 '+formatCount(data.active_today)+' 位'),
       statCard('今日交互次数',formatCount(data.today_keyboard+data.today_mouse),'键 '+formatCount(data.today_keyboard)+' · 鼠 '+formatCount(data.today_mouse)),
       statCard('本周交互次数',formatCount(data.week_keyboard+data.week_mouse),'键 '+formatCount(data.week_keyboard)+' · 鼠 '+formatCount(data.week_mouse)),
       statCard('累计交互次数',formatCount(data.all_keyboard+data.all_mouse),'键 '+formatCount(data.all_keyboard)+' · 鼠 '+formatCount(data.all_mouse)),
-      statCard('可用邀请码',formatCount(data.invitations.active)+' 张','剩余 '+formatCount(data.invitations.remaining_slots)+' 个名额')
+      statCard('可用邀请码',formatCount(data.invitations.active)+' 张','剩余 '+formatCount(data.invitations.remaining_slots)+' 个名额',()=>{$('nav-invitations').click();const title=$('page-title');title.tabIndex=-1;title.focus();})
     );
-    renderChart(data.days);
+    chartDays=data.days;renderChart(chartDays);
     renderSync(data.sync_days);
     const recent=await api('/admin/api/members?limit=10');
+    if(request!==overviewRequest)return;
     const body=$('recent-members');body.replaceChildren();
     for(const member of recent.members){
       const row=document.createElement('tr');
@@ -185,24 +231,44 @@ async function loadOverview(){
     $('recent-empty').hidden=recent.members.length!==0;
   }catch(error){handleError(error);}
 }
+let chartDays=[],chartType='bars';
 function renderChart(days){
   const box=$('chart');box.replaceChildren();
   const plot=document.createElement('div');plot.className='chart-plot';plot.style.setProperty('--cols',String(Math.max(days.length,1)));box.append(plot);
-  const peak=Math.max(1,...days.map(day=>day.keyboard+day.mouse));
-  $('chart-note').textContent='共 '+days.length+' 天 · 峰值 '+formatCount(peak)+' · 柱体按键/鼠占比分段';
+  const peak=Math.max(0,...days.map(day=>day.keyboard+day.mouse));
+  const lines=chartType==='lines';
+  const seriesPeak=Math.max(0,...days.map(day=>Math.max(day.keyboard,day.mouse)));
+  const scale=Math.max(1,seriesPeak);
+  $('chart-note').textContent=days.length+' 天 · '+(lines?'单日单项峰值 '+formatCount(seriesPeak):'单日合计峰值 '+formatCount(peak))+' 次 · '+(lines?'两条曲线分别为键盘与鼠标':'柱体按键盘与鼠标占比分段');
+  if(lines&&days.length){
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.classList.add('chart-lines');svg.setAttribute('viewBox','0 0 100 100');svg.setAttribute('preserveAspectRatio','none');svg.setAttribute('aria-hidden','true');
+    for(const [metric,color] of [['keyboard','key'],['mouse','mouse']]){
+      const line=document.createElementNS(svg.namespaceURI,'polyline');
+      const points=days.map((day,i)=>((i+.5)/days.length*100)+','+(100-day[metric]/scale*100));
+      line.setAttribute('points',points.join(' '));line.style.stroke='var(--'+color+')';svg.append(line);
+    }
+    plot.append(svg);
+  }
   const latest=days.length?days[days.length-1].day:'';
-  for(const day of days){
+  for(const [index,day] of days.entries()){
     const col=document.createElement('div');col.className='col'+(day.day===latest?' today':'');
     const bar=document.createElement('div');bar.className='bar';
     const total=day.keyboard+day.mouse;
-    bar.style.height=(total/peak*100)+'%';
+    bar.style.height=(total/Math.max(1,peak)*100)+'%';
     const mouse=document.createElement('i');mouse.className='seg mouse';mouse.style.height=(total?day.mouse/total*100:0)+'%';
     const key=document.createElement('i');key.className='seg key';key.style.height=(total?day.keyboard/total*100:100)+'%';
     bar.append(mouse,key);
     const value=document.createElement('span');value.className='chart-value';value.textContent=formatCompact(total);
     const label=document.createElement('span');label.className='lab';label.textContent=formatDay(day.day);
     markPoint(col,day.day,day.keyboard,day.mouse);
-    col.append(bar,value,label);plot.append(col);
+    if(lines){
+      for(const [metric,color] of [['keyboard','key'],['mouse','mouse']]){
+        const dot=document.createElement('i');dot.className='line-dot';dot.style.background='var(--'+color+')';dot.style.bottom=(day[metric]/scale*100)+'%';col.append(dot);
+      }
+    }else col.append(bar);
+    if(days.length<=7||index===0||index===days.length-1||index===Math.floor(days.length/2)){col.append(label);if(!lines&&days.length<=7)col.append(value);}
+    plot.append(col);
   }
 }
 let syncDay=null;
@@ -222,7 +288,7 @@ function renderSync(days){
     const dateLabel=formatMonthDay(item.day);
     if(isToday){cell.dataset.today='1';cell.title=dateLabel;}
     const selected=syncDay===item.day;
-    cell.setAttribute('aria-pressed',selected?'true':'false');
+    cell.setAttribute('aria-expanded',String(selected));cell.setAttribute('aria-controls','sync-missing');
     const label=document.createElement('b');label.textContent=isToday?'今天':item.day.slice(5);
     const value=document.createElement('span');value.textContent=status[1];
     cell.append(label,value);
@@ -248,12 +314,11 @@ function renderSync(days){
 function toggleSyncDay(day){
   if(syncDay===day){closeSyncDay();return;}
   syncDay=day;
-  $('sync-missing').hidden=false;
-  for(const cell of $('sync-strip').children)cell.setAttribute('aria-pressed',cell.dataset.day===day?'true':'false');
+  $('sync-missing').inert=false;
+  for(const cell of $('sync-strip').children)cell.setAttribute('aria-expanded',String(cell.dataset.day===day));
   loadSyncDay(day);
 }
 async function loadSyncDay(day){
-  $('sync-missing').hidden=false;
   $('sync-missing-title').textContent=formatMonthDay(day)+'缺少记录的成员';
   $('sync-missing-note').textContent='加载中…';
   $('sync-missing-list').replaceChildren();
@@ -292,9 +357,8 @@ function renderSyncMissing(data){
 }
 function closeSyncDay(){
   syncDay=null;
-  $('sync-missing').hidden=true;
-  $('sync-missing-list').replaceChildren();
-  for(const cell of $('sync-strip').children)cell.setAttribute('aria-pressed','false');
+  $('sync-missing').inert=true;
+  for(const cell of $('sync-strip').children)cell.setAttribute('aria-expanded','false');
 }
 
 /* ---------------- invitations ---------------- */
@@ -317,7 +381,7 @@ function renderInvitations(){
     const count=document.createElement('strong');count.className='strong-num';count.textContent=String(item.uses);
     const capacity=document.createElement('span');capacity.className='muted';capacity.textContent=' / '+item.max_uses;occupancy.append(count,capacity);
     const remaining=document.createElement('td');remaining.dataset.label='剩余';remaining.className='num';remaining.textContent=String(item.remaining);
-    const expires=document.createElement('td');expires.dataset.label='有效至';expires.textContent=formatFull(item.expires_at);
+    const expires=document.createElement('td');expires.dataset.label='有效至';expires.textContent=item.expires_at===null?'永久有效':formatFull(item.expires_at);
     const state=document.createElement('td');state.dataset.label='状态';const chip=document.createElement('span');chip.className='pill '+statusClass;chip.textContent=status;state.append(chip);
     const action=document.createElement('td');action.className='row-action';
     if(statusClass==='active'){const button=document.createElement('button');button.type='button';button.className='btn sm danger';button.textContent='停用';button.addEventListener('click',()=>openRevoke(item.id,button));action.append(button);}
@@ -706,7 +770,7 @@ $('login-form').addEventListener('submit',async event=>{
   finally{button.disabled=false;button.textContent='登录';button.classList.remove('spinning');}
 });
 $('password').addEventListener('input',()=>{if(!$('login-error').hidden)clearLoginError();});
-$('generate-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('generate-button');button.disabled=true;button.textContent='生成中…';try{const data=await api('/admin/api/invitations',{method:'POST',body:JSON.stringify({max_uses:Number($('max-uses').value),valid_days:Number($('valid-days').value),count:Number($('count').value)})});showCodes(data.codes);toast('邀请码已生成。原始邀请码只显示这一次，请立即保存。');await loadInvitations();}catch(error){toast(error.message,true);}finally{button.disabled=false;button.textContent='生成邀请码';}});
+$('generate-form').addEventListener('submit',async event=>{event.preventDefault();const button=$('generate-button');button.disabled=true;button.textContent='生成中…';try{const data=await api('/admin/api/invitations',{method:'POST',body:JSON.stringify({max_uses:Number($('max-uses').value),valid_days:$('valid-days').value==='permanent'?'permanent':Number($('valid-days').value),count:Number($('count').value)})});showCodes(data.codes);toast('邀请码已生成。原始邀请码只显示这一次，请立即保存。');await loadInvitations();}catch(error){toast(error.message,true);}finally{button.disabled=false;button.textContent='生成邀请码';}});
 $('revoke-cancel').addEventListener('click',closeRevoke);
 $('revoke-close').addEventListener('click',closeRevoke);
 $('revoke-confirm').addEventListener('click',revoke);
@@ -748,6 +812,9 @@ const overviewFilter=createRangeFilter(()=>{if(view==='overview')loadOverview();
 $('overview-range').append(overviewFilter.el);
 const detailFilter=createRangeFilter(()=>{if(detailData)refreshDetail();},30);
 $('detail-range').append(detailFilter.el);
+for(const button of $('chart-mode').querySelectorAll('button'))button.onclick=()=>{
+  chartType=button.value;for(const mode of $('chart-mode').children)mode.setAttribute('aria-pressed',String(mode===button));renderChart(chartDays);
+};
 bindChartTooltip($('chart'));
 bindChartTooltip($('detail-trend'));
 window.addEventListener('popstate',()=>{
@@ -803,6 +870,8 @@ button:disabled{cursor:default}
 .side-brand strong{display:block;font-size:14.5px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
 .side-brand div span{display:block;margin-top:2px;color:var(--muted);font-size:11px;letter-spacing:.02em}
 .nav{display:grid;gap:4px}
+.nav-group{padding:0 12px 4px;color:var(--muted);font-size:11.5px;font-weight:600;letter-spacing:.06em}
+#page-title:focus{outline:none}
 .nav button{display:flex;align-items:center;gap:10px;min-height:42px;padding:7px 12px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--ink-2);font-size:14px;font-weight:500;text-align:left;white-space:nowrap;transition:background-color .12s,color .12s}
 .nav-icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;color:var(--muted)}
 .nav button:hover{background:var(--surface-2);color:var(--ink)}
@@ -827,6 +896,9 @@ body[data-view=member] .tb-title{display:none}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-block:1px solid var(--line)}
 #overview-kpis{grid-template-columns:repeat(5,minmax(0,1fr))}
 .kpi{min-width:0;padding:16px 18px;border-inline-start:1px solid var(--line-2)}
+button.kpi{appearance:none;background:transparent;border:0;border-inline-start:1px solid var(--line-2);font:inherit;color:inherit;text-align:left;cursor:pointer}
+button.kpi span::after{content:'→';margin-left:7px;color:var(--brand)}
+button.kpi:hover,button.kpi:focus-visible{background:var(--brand-soft)}
 .kpi:first-child{padding-inline-start:0;border-inline-start:0}
 .kpi:last-child{padding-inline-end:0}
 .kpi span,.kpi small{display:block;color:var(--muted);font-size:12px;font-weight:500;line-height:1.5}
@@ -846,9 +918,27 @@ body[data-view=member] .tb-title{display:none}
 .panel-tools{display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap}
 .range-filter{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .range-filter .select-wrap{min-width:112px}
-.range-filter .range-date{width:auto;min-height:32px;padding:0 8px;font-size:12px}
-.range-filter .range-sep{color:var(--muted);font-size:12px}
-.range-filter .range-apply{min-height:32px;padding:5px 12px}
+.range-edit{max-width:190px;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.range-calendar{width:min(340px,calc(100vw - 32px));max-height:90dvh;padding:20px;border:1px solid var(--control);border-radius:var(--radius);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-2)}
+.range-calendar[open]{animation:calendar-in .16s ease-out}
+@keyframes calendar-in{from{opacity:0;transform:translateY(6px) scale(.985)}}
+.range-calendar::backdrop{background:rgba(14,22,35,.32)}
+.range-calendar h3{margin:0 0 14px;font-size:16px}
+.range-ends,.month-nav,.range-calendar footer{display:flex;align-items:center;gap:8px}
+.range-ends button{flex:1;padding:8px 10px;text-align:left;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius-sm);color:var(--muted);font-size:11px}
+.range-ends button[aria-pressed=true]{border-color:var(--brand);background:var(--brand-soft)}
+.range-ends strong{display:block;color:var(--ink);font-size:14px;font-variant-numeric:tabular-nums}
+.month-nav{justify-content:space-between;margin:15px 0 8px}
+.month-nav input{min-width:0;max-width:65%;font:inherit;color:var(--ink);background:var(--surface);border:0}
+.weekdays,.calendar-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center}
+.weekdays{font-size:11px;color:var(--muted);padding:5px 0}
+.calendar-days{min-height:204px;align-content:start;row-gap:2px}
+.calendar-days button{height:32px;border:0;background:transparent;color:var(--ink);border-radius:4px;font:inherit;font-variant-numeric:tabular-nums}
+.calendar-days button:disabled{color:var(--faint);opacity:.6}
+.calendar-days .in-range,.calendar-days button:enabled:not(.selected):hover{background:var(--brand-soft)}
+.calendar-days .selected,.calendar-days .selected:hover{background:var(--brand);color:var(--brand-fg)}
+.range-calendar footer{border-top:1px solid var(--line);padding-top:12px;justify-content:flex-end}
+.range-calendar footer small{margin-right:auto;color:var(--muted)}
 .hud-tooltip{position:fixed;left:0;top:0;z-index:60;pointer-events:none;display:grid;gap:6px;min-width:176px;padding:10px 12px;border:1px solid var(--control);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-2);font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums}
 .hud-tooltip .hud-day{font-weight:600;font-size:13px}
 .hud-tooltip .hud-total{color:var(--muted);font-size:11px;margin-top:-2px}
@@ -869,7 +959,7 @@ body[data-view=member] .tb-title{display:none}
 .sync-strip{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));margin:0 18px 4px;border:1px solid var(--line);border-radius:var(--radius-sm);overflow:clip}
 .sync-day{display:grid;justify-items:center;gap:3px;padding:10px 2px;border:0;border-inline-start:1px solid var(--line-2);background:transparent;white-space:nowrap;font:inherit;color:inherit;cursor:pointer;transition:background-color .12s}
 .sync-day:first-child{border-inline-start:0}
-.sync-day:hover:not(:disabled){background:var(--surface-2)}
+.sync-day:hover:not(:disabled):not([aria-expanded="true"]){background:var(--surface-2)}
 .sync-day:focus-visible{outline-offset:-3px}
 .sync-day:disabled{cursor:default}
 .sync-day b{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink-2)}
@@ -882,9 +972,12 @@ body[data-view=member] .tb-title{display:none}
 .sync-day[data-state="missing"]{box-shadow:inset 0 -2px 0 var(--danger)}
 .sync-day[data-state="missing"] span{color:var(--danger)}
 .sync-day[data-today="1"]{background:var(--surface-2)}
-.sync-day[aria-pressed="true"]{background:var(--brand-soft);box-shadow:inset 0 -2px 0 var(--brand)}
-.sync-day[aria-pressed="true"] b{color:var(--ink)}
-.sync-day[aria-pressed="true"] span{color:var(--ink-2)}
+.sync-day[aria-expanded="true"]{background:var(--brand-soft)}
+.sync-day[aria-expanded="true"] b{color:var(--ink)}
+.sync-day[aria-expanded="true"] span{color:var(--ink-2)}
+.sync-disclosure{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows .22s ease-out,opacity .18s ease-out}
+.sync-disclosure[inert]{grid-template-rows:0fr;opacity:0}
+.sync-clip{min-height:0;overflow:hidden}
 .sync-missing{margin:10px 18px 14px;border:0;border-top:1px solid var(--line-2);border-radius:0;background:transparent;overflow:clip}
 .sync-missing-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px 0 8px}
 .sync-missing-head h3{margin:0;font-size:13px;line-height:1.4}
@@ -902,6 +995,13 @@ body[data-view=member] .tb-title{display:none}
 .invitation-grid{grid-template-columns:minmax(230px,.72fr) minmax(0,1.78fr)}
 
 /* ---------- chart ---------- */
+.chart-controls{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:0 18px 12px}
+.chart-mode{display:inline-flex;padding:2px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius-sm)}
+.chart-mode button{border:0;border-radius:4px;background:transparent;color:var(--muted);font-size:12px;padding:5px 10px;white-space:nowrap}
+.chart-mode button[aria-pressed=true]{color:var(--ink);background:var(--surface);box-shadow:var(--shadow-1)}
+.chart-lines{position:absolute;width:100%;height:100%;inset:0;overflow:visible;pointer-events:none}
+.chart-lines polyline{fill:none;stroke-width:2;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.line-dot{position:absolute;left:50%;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;transform:translateY(50%);pointer-events:none;box-shadow:0 0 0 2px var(--surface)}
 .chart{padding:18px 18px 32px}
 .chart-plot{position:relative;display:grid;grid-template-columns:repeat(var(--cols,7),minmax(0,1fr));height:232px;align-items:end;border-bottom:1px solid var(--line);background-image:linear-gradient(to top,var(--line-2) 1px,transparent 1px);background-size:100% 25%;background-position:0 0}
 .chart .col{position:relative;height:100%;display:flex;align-items:flex-end;justify-content:center}
@@ -978,7 +1078,10 @@ th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
   .select-wrap select{align-items:center;padding-right:11px}
   .select-wrap select::picker-icon{color:var(--muted)}
   .select-wrap select:open{border-color:var(--brand)}
-  .select-wrap select::picker(select){margin-block:4px;padding:4px;border:1px solid var(--control);border-radius:var(--radius);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-2);max-block-size:min(340px,50dvh);max-inline-size:calc(100vw - 24px);overflow:auto}
+  .select-wrap select::picker(select){margin-block:4px;padding:4px;border:1px solid var(--control);border-radius:var(--radius);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-2);max-block-size:min(420px,50dvh);max-inline-size:calc(100vw - 24px);overflow:auto}
+  .select-wrap select::picker(select){opacity:0;transform:translateY(-4px);transition:opacity .14s ease-out,transform .14s ease-out,display .14s allow-discrete,overlay .14s allow-discrete}
+  .select-wrap select:open::picker(select){opacity:1;transform:translateY(0)}
+  @starting-style{.select-wrap select:open::picker(select){opacity:0;transform:translateY(-4px)}}
   .select-wrap select option{min-height:32px;padding:5px 8px;border-radius:4px;gap:7px;font-size:13px;overflow-wrap:anywhere}
   .select-wrap select option:checked{background:var(--selected);font-weight:600}
   .select-wrap select option:hover,.select-wrap select option:focus-visible{background:var(--brand-soft);outline:none}
@@ -1166,7 +1269,7 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
   .sidebar{position:static;height:auto;display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;padding:8px 14px;border-right:0;border-bottom:1px solid var(--line)}
   .side-brand{margin:0;padding:0;border:0}
   .side-brand strong{font-size:14px}
-  .side-brand div span{display:none}
+  .side-brand div span,.nav-group{display:none}
   .side-brand .mark{width:26px;height:26px}
   .side-foot{grid-area:1/2;margin:0;padding:0;border:0}
   .nav{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:2px}
@@ -1197,6 +1300,8 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
   .facts>div{grid-template-columns:minmax(0,1fr)}
   .facts dd{text-align:left}
   .panel-head{flex-wrap:wrap;align-items:flex-start}
+  .range-calendar{padding:16px}
+  .calendar-days button{height:36px}
   .tabs{flex-wrap:wrap;gap:2px;overflow:visible}
   .tabs button{padding:8px 9px;font-size:12.5px;flex:0 1 auto}
   .search{flex:1 1 100%;flex-wrap:wrap}
@@ -1241,8 +1346,10 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
   .pill.full{border-color:#4a3a12}
   .pill.revoked{border-color:#5a2226}
   .steps li.done{border-color:#1d4d31}
+  .chart-mode button[aria-pressed=true]{background:var(--pressed);box-shadow:none}
 }
 @media(prefers-reduced-motion:reduce){
+  .select-wrap select::picker(select){transition:none}
   *{transition:none!important;animation:none!important}
   .btn:not(:disabled):active{transform:none}
 }
@@ -1273,7 +1380,7 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 <div id="app-shell" class="app" hidden>
 <aside class="sidebar">
 <div class="side-brand"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg></span><div><strong>ClickPulse</strong><span>排行榜管理台</span></div></div>
-<nav class="nav" aria-label="主导航">
+<nav class="nav" aria-label="主导航"><span class="nav-group" aria-hidden="true">工作台</span>
 <button id="nav-overview" type="button" aria-current="page"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M6.5 12h3l1.5-4 2 8 1.5-4h3"/></svg>概览</button>
 <button id="nav-members" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1m1-14a3 3 0 0 1 0 6m5 8v-1a4 4 0 0 0-3-3.9"/></svg>成员数据</button>
 <button id="nav-invitations" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16a1 1 0 0 1 1 1v3a2 2 0 0 0 0 4v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a2 2 0 0 0 0-4V7a1 1 0 0 1 1-1Zm10 2.5v1m0 2v1m0 2v1"/></svg>邀请码</button>
@@ -1285,8 +1392,8 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 <section id="view-overview" class="view">
 <div id="overview-kpis" class="kpis"></div>
 <div class="grid-2 overview-grid">
-<section class="panel area-chart"><div class="panel-head"><div><h2>活动趋势</h2><p id="chart-note">每日键盘与鼠标次数，柱体按占比分段</p></div><div class="panel-tools"><div id="overview-range"></div><div class="legend"><span><i class="k"></i>键盘</span><span><i class="m"></i>鼠标</span></div></div></div><div id="chart" class="chart"></div></section>
-<section class="panel area-sync"><div class="panel-head"><div><h2>上传状态</h2><p>近 7 天每天有多少成员上传（零交互也计入）</p></div></div><div id="sync-strip" class="sync-strip"></div><p id="sync-facts" class="sync-facts"></p><div id="sync-missing" class="sync-missing" aria-live="polite" hidden><div class="sync-missing-head"><div><h3 id="sync-missing-title">缺少记录</h3><p id="sync-missing-note"></p></div><button id="sync-missing-close" class="btn sm" type="button">收起</button></div><div class="table-wrap recent-table"><table><thead><tr><th>成员</th><th class="num">记录天数</th><th>最后一次记录</th><th>最后同步</th></tr></thead><tbody id="sync-missing-list"></tbody></table><p id="sync-missing-empty" class="empty" hidden></p></div></div></section>
+<section class="panel area-chart"><div class="panel-head"><div><h2>活动趋势</h2><p id="chart-note">每日键盘与鼠标次数，柱体按占比分段</p></div><div id="chart-mode" class="chart-mode" role="group" aria-label="趋势图类型"><button type="button" value="bars" aria-pressed="true">柱状图</button><button type="button" value="lines" aria-pressed="false">折线图</button></div></div><div class="chart-controls"><div id="overview-range"></div><div class="legend"><span><i class="k"></i>键盘</span><span><i class="m"></i>鼠标</span></div></div><div id="chart" class="chart"></div></section>
+<section class="panel area-sync"><div class="panel-head"><div><h2>上传状态</h2><p>近 7 天每天有多少成员上传（零交互也计入）</p></div></div><div id="sync-strip" class="sync-strip"></div><p id="sync-facts" class="sync-facts"></p><div id="sync-missing" class="sync-disclosure" inert><div class="sync-clip"><div class="sync-missing" aria-live="polite"><div class="sync-missing-head"><div><h3 id="sync-missing-title">缺少记录</h3><p id="sync-missing-note"></p></div><button id="sync-missing-close" class="btn sm" type="button">收起</button></div><div class="table-wrap recent-table"><table><thead><tr><th>成员</th><th class="num">记录天数</th><th>最后一次记录</th><th>最后同步</th></tr></thead><tbody id="sync-missing-list"></tbody></table><p id="sync-missing-empty" class="empty" hidden></p></div></div></div></div></section>
 <section class="panel area-recent"><div class="panel-head"><div><h2>最近同步的成员</h2><p>按最近一次上传时间排序</p></div></div><div class="table-wrap recent-table"><table><thead><tr><th>成员</th><th class="num">今日</th><th>最后同步</th></tr></thead><tbody id="recent-members"></tbody></table><div id="recent-empty" class="empty" hidden>还没有成员同步数据。</div></div></section>
 </div>
 </section>
@@ -1298,9 +1405,9 @@ body[data-view=member] .topbar{justify-content:flex-end;padding-top:20px;padding
 </section>
 </section>
 <section id="view-invitations" class="view" hidden>
-<div class="kpis"><div class="kpi"><span>可使用的邀请码</span><strong id="summary-active">0</strong><small>未过期且还有名额</small></div><div class="kpi"><span>当前加入人数</span><strong id="summary-members">0</strong><small>正在占用名额的成员</small></div><div class="kpi"><span>剩余可用名额</span><strong id="summary-slots">0</strong><small>还能继续发放的席位</small></div></div>
+<div class="kpis"><div class="kpi"><span>可用邀请码</span><strong id="summary-active">0</strong><small>未过期且还有名额</small></div><div class="kpi"><span>当前加入人数</span><strong id="summary-members">0</strong><small>正在占用名额的成员</small></div><div class="kpi"><span>剩余可用名额</span><strong id="summary-slots">0</strong><small>还能继续发放的席位</small></div></div>
 <div class="grid-2 invitation-grid">
-<section class="panel"><div class="panel-head"><div><h2>生成邀请码</h2><p>按使用人数和有效期创建加入凭证。</p></div></div><form id="generate-form" class="form-grid"><label class="field">可加入人数<input id="max-uses" class="input" type="number" min="1" max="1000" value="1" required><small>成员退出后会自动释放名额</small></label><label class="field">有效天数<span class="select-wrap"><select id="valid-days"><option value="1">1 天</option><option value="3">3 天</option><option value="7">7 天</option><option value="14">14 天</option><option value="30" selected>30 天</option><option value="60">60 天</option><option value="90">90 天</option><option value="180">180 天</option><option value="365">1 年</option><option value="1095">3 年</option></select></span><small>到期后不能再用，已加入的成员不受影响</small></label><label class="field">生成数量<input id="count" class="input" type="number" min="1" max="20" value="1" required></label><button id="generate-button" class="btn primary" type="submit">生成邀请码</button></form><div id="generated" class="generated" hidden><div class="generated-head"><strong>新邀请码</strong><span>仅本次显示</span></div><div id="code-list" class="code-list"></div><button id="copy-all" type="button" class="btn sm">复制全部</button></div></section>
+<section class="panel"><div class="panel-head"><div><h2>生成邀请码</h2><p>按使用人数和有效期创建加入凭证。</p></div></div><form id="generate-form" class="form-grid"><label class="field">可加入人数<input id="max-uses" class="input" type="number" min="1" max="1000" value="1" required><small>成员退出后会自动释放名额</small></label><label class="field">有效期<span class="select-wrap"><select id="valid-days"><option value="1">1 天</option><option value="3">3 天</option><option value="7">7 天</option><option value="14">14 天</option><option value="30" selected>30 天</option><option value="60">60 天</option><option value="90">90 天</option><option value="180">180 天</option><option value="365">1 年</option><option value="1095">3 年</option><option value="permanent">永久有效</option></select></span><small>到期后不能再用，已加入的成员不受影响</small></label><label class="field">生成数量<input id="count" class="input" type="number" min="1" max="20" value="1" required></label><button id="generate-button" class="btn primary" type="submit">生成邀请码</button></form><div id="generated" class="generated" hidden><div class="generated-head"><strong>新邀请码</strong><span>仅本次显示</span></div><div id="code-list" class="code-list"></div><button id="copy-all" type="button" class="btn sm">复制全部</button></div></section>
 <section class="panel ledger"><div class="panel-head"><div><h2>邀请码台账</h2><p>“当前加入”是正在占用名额的成员数。</p></div></div><div class="table-wrap"><table><thead><tr><th>创建时间</th><th>加入 / 容量</th><th class="num">剩余</th><th>有效至</th><th>状态</th><th></th></tr></thead><tbody id="invitation-list"></tbody></table><div id="empty" class="empty" hidden>还没有邀请码，先创建一个。</div></div></section>
 </div>
 </section>

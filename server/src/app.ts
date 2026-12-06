@@ -212,17 +212,22 @@ export function buildApp(options: { removeFile?: RemoveFile } = {}) {
   });
 
   app.post('/admin/api/invitations', {
-    schema: { body: { type: 'object', additionalProperties: false, required: ['max_uses', 'valid_days', 'count'], properties: { max_uses: { type: 'integer', minimum: 1, maximum: 1000 }, valid_days: { type: 'integer', minimum: 1, maximum: 3650 }, count: { type: 'integer', minimum: 1, maximum: 20 } } } }
+    // AJV runs with coerceTypes:'array'; gate on the raw JS type before it can turn '30', true, or [30] into 30.
+    preValidation: async (request, reply) => {
+      const value = (request.body as { valid_days?: unknown } | null)?.valid_days;
+      if (value !== 'permanent' && !(typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 3650)) return fail(reply, 400, 'invalid_request', 'valid_days must be permanent or an integer from 1 to 3650');
+    },
+    schema: { body: { type: 'object', additionalProperties: false, required: ['max_uses', 'valid_days', 'count'], properties: { max_uses: { type: 'integer', minimum: 1, maximum: 1000 }, valid_days: { anyOf: [{ type: 'integer', minimum: 1, maximum: 3650 }, { type: 'string', const: 'permanent' }] }, count: { type: 'integer', minimum: 1, maximum: 20 } } } }
   }, async (request, reply) => {
     if (!sameOrigin(request)) return fail(reply, 403, 'invalid_origin', 'The request origin is not allowed');
     if (!requireAdmin(request, reply)) return;
     if (limiter.isLimited('admin-invite', 60, 60 * 60_000)) return fail(reply, 429, 'rate_limited', 'Invitations are being generated too frequently');
-    const { max_uses, valid_days, count } = request.body as { max_uses: number; valid_days: number; count: number };
+    const { max_uses, valid_days, count } = request.body as { max_uses: number; valid_days: number | 'permanent'; count: number };
     const codes = Array.from({ length: count }, generateInviteCode);
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      for (const code of codes) await client.query("INSERT INTO leaderboard_invitations(id,code_hash,max_uses,expires_at) VALUES($1,$2,$3,NOW()+($4||' days')::interval)", [randomUUID(), hashSecret(code), max_uses, String(valid_days)]);
+      for (const code of codes) await client.query("INSERT INTO leaderboard_invitations(id,code_hash,max_uses,expires_at) VALUES($1,$2,$3,CASE WHEN $4::int IS NULL THEN NULL ELSE NOW()+$4::int*INTERVAL '1 day' END)", [randomUUID(), hashSecret(code), max_uses, valid_days === 'permanent' ? null : valid_days]);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');

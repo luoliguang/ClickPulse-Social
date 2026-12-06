@@ -11,9 +11,11 @@ This file records confirmed decisions for the Web admin console (`/admin`). It i
 ### Admin shell
 
 - Use a neutral navigation rail with 14 px labels and 42 px targets.
+- Put the navigation under a small group label (`工作台`) so section names read as second-level destinations. Hide the label with the rail at narrow widths.
 - Blue identifies the current section through its icon and a short indicator.
 - Keep sign-out visually secondary.
 - At narrow widths, move the same navigation above the content and place the indicator beneath the current section.
+- The available-invitation KPI is a destination, not a static metric: the whole tile is a button that opens the invitation view and moves focus to the page heading.
 
 ### Information and surfaces
 
@@ -22,6 +24,10 @@ This file records confirmed decisions for the Web admin console (`/admin`). It i
 - Keep keyboard blue and mouse cyan consistent across themes.
 - Use danger color only for warnings and confirmation actions.
 - Give the cancel action initial focus in the invitation revocation dialog.
+- Custom date ranges use an in-app calendar dialog with separate draft and applied dates. Nothing refreshes until Apply; Escape or Cancel discards the draft. The range is capped at 90 inclusive days and future dates are unavailable.
+- The activity trend offers a bar/line switch: bars show the keyboard/mouse split of daily totals, lines show each metric separately. Both modes keep the established keyboard blue and mouse cyan.
+- Expanding a day in upload status reveals the missing-member rows. Collapse animates the panel closed and keeps the rows mounted for a smooth reopen; reduced-motion completes the change immediately.
+- Invitation validity includes an explicit permanent option that stores no expiry, shown as `永久有效` in the ledger. The default remains 30 days.
 
 ### Controls and interaction
 

@@ -307,6 +307,39 @@ test('admin sync detail reports the full missing total when the list is capped',
   }
 });
 
+test('admin invitations accept a permanent or finite validity and reject coerced values', async () => {
+  const env = withAdminEnv();
+  const originalConnect = pool.connect.bind(pool);
+  const inserts: unknown[][] = [];
+  try {
+    (pool as any).connect = async () => ({
+      query: async (sql: string, values: unknown[] = []) => {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
+        if (sql.startsWith('INSERT INTO leaderboard_invitations')) { inserts.push(values); return { rows: [] }; }
+        throw new Error(`unexpected statement ${sql}`);
+      },
+      release: () => {}
+    });
+    const app = buildApp();
+    const permanent = await app.inject({ method: 'POST', url: '/admin/api/invitations', headers: env.headers, payload: { max_uses: 1, valid_days: 'permanent', count: 1 } });
+    assert.equal(permanent.statusCode, 201);
+    assert.equal(inserts[0][3], null);
+    const finite = await app.inject({ method: 'POST', url: '/admin/api/invitations', headers: env.headers, payload: { max_uses: 1, valid_days: 30, count: 1 } });
+    assert.equal(finite.statusCode, 201);
+    assert.equal(inserts[1][3], 30);
+    for (const valid_days of ['30', true, [30], 0, 1.5, 3651]) {
+      const rejected = await app.inject({ method: 'POST', url: '/admin/api/invitations', headers: env.headers, payload: { max_uses: 1, valid_days, count: 1 } });
+      assert.equal(rejected.statusCode, 400, String(valid_days));
+      assert.equal((rejected.json() as { error?: { code?: string } }).error?.code, 'invalid_request', String(valid_days));
+    }
+    assert.equal(inserts.length, 2);
+    await app.close();
+  } finally {
+    (pool as any).connect = originalConnect;
+    env.restore();
+  }
+});
+
 test('admin member detail accepts a custom date range and rejects spans over 90 days', async () => {
   const env = withAdminEnv();
   const originalQuery = pool.query.bind(pool);
