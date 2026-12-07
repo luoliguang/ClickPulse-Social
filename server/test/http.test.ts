@@ -57,6 +57,9 @@ test('strict request schemas reject unexpected activity fields before database a
   const stats = await app.inject({ method: 'PUT', url: '/api/v1/stats', payload: { days: [], app_name: 'never' } });
   assert.equal(stats.statusCode, 400);
   assert.equal(stats.json().error.code, 'invalid_request');
+  const lifetime = await app.inject({ method: 'PUT', url: '/api/v1/stats', payload: { days: [], lifetime: { keyboard: 900, mouse: 100 } } });
+  assert.equal(lifetime.statusCode, 400);
+  assert.equal(lifetime.json().error.code, 'invalid_request');
   await app.close();
 });
 
@@ -93,6 +96,40 @@ test('leaderboard paginates 20 per page and pins the self entry when ranked beyo
     assert.equal(second.entries[4].is_self, true);
     const clamped = await app.inject({ method: 'GET', url: '/api/v1/leaderboard?period=week&page=99', headers });
     assert.equal(clamped.json().page, 2);
+    await app.close();
+  } finally {
+    (pool as any).query = originalQuery;
+  }
+});
+
+test('all-time leaderboard sums every stored day without a date filter or honor rules', async () => {
+  const originalQuery = pool.query.bind(pool);
+  const seen: Array<{ sql: string; params?: unknown[] }> = [];
+  const rows = [
+    { id: 'veteran', nickname: 'Veteran', avatar_file: null, role: 'other', keyboard: '900', mouse: '100' },
+    { id: 'newcomer', nickname: 'Newcomer', avatar_file: null, role: 'other', keyboard: '400', mouse: '50' }
+  ];
+  try {
+    (pool as any).query = async (sql: string, params?: unknown[]) => {
+      if (sql.includes('UPDATE leaderboard_devices SET last_seen_at')) return { rows: [{ id: 'veteran', nickname: 'Veteran', avatar_file: null, role: 'other', activity_visible: false, device_id: 'dev', device_name: 'windows' }] };
+      if (sql.includes('FROM leaderboard_members m JOIN leaderboard_daily_stats')) { seen.push({ sql, params }); return { rows }; }
+      throw new Error(`unexpected query ${sql}`);
+    };
+    const app = buildApp();
+    const all = await app.inject({ method: 'GET', url: '/api/v1/leaderboard?period=all' });
+    assert.equal(all.statusCode, 200);
+    const body = all.json();
+    assert.equal(body.period, 'all');
+    assert.equal(body.starts_on, null);
+    assert.equal(body.ends_on, null);
+    assert.equal(body.honor_rules, null);
+    assert.deepEqual(body.entries.map((entry: any) => entry.member_id), ['veteran', 'newcomer']);
+    assert.equal(seen.length, 1);
+    assert.doesNotMatch(seen[0].sql, /BETWEEN/);
+    assert.deepEqual(seen[0].params, []);
+    const week = await app.inject({ method: 'GET', url: '/api/v1/leaderboard?period=week' });
+    assert.match(week.json().starts_on, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(seen.at(-1)!.params!.length, 2);
     await app.close();
   } finally {
     (pool as any).query = originalQuery;

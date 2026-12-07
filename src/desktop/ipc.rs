@@ -306,6 +306,17 @@ mod tests {
         ));
         assert!(matches!(
             serde_json::from_str::<Request>(
+                r#"{"action":"leaderboard","period":"all","page":1,"request_id":12}"#
+            )
+            .unwrap(),
+            Request::Leaderboard {
+                period: clickpulse::leaderboard::Period::All,
+                page: 1,
+                request_id: 12
+            }
+        ));
+        assert!(matches!(
+            serde_json::from_str::<Request>(
                 r#"{"action":"leaderboard_activity","member_id":"m1","days":30,"request_id":7}"#
             )
             .unwrap(),

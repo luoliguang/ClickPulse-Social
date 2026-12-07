@@ -88,6 +88,12 @@ pub(super) fn demo(period: Period) -> Value {
     let period_name = match period {
         Period::Today => "today",
         Period::Week => "week",
+        Period::All => "all",
+    };
+    // The all-time board has no date range, matching the server response.
+    let (starts_on, ends_on) = match period {
+        Period::All => (Value::Null, Value::Null),
+        _ => (json!("2026-11-10"), json!("2026-11-16")),
     };
     let entries = [
         ("m1", "Lin", "designer", 24_820, 5_416, "#7c3aed"),
@@ -106,7 +112,7 @@ pub(super) fn demo(period: Period) -> Value {
         .cloned();
     json!({
         "profile":{"joined":true,"member_id":"demo","nickname":"罗洋洋","role":"developer","activity_supported":false,"activity_visible":false,"demo":true},
-        "board":{"period":period_name,"starts_on":"2026-11-10","ends_on":"2026-11-16","entries":entries,"self_rank":2,"page":1,"page_size":20,"total_entries":5,"total_pages":1,"self_entry":self_entry}
+        "board":{"period":period_name,"starts_on":starts_on,"ends_on":ends_on,"entries":entries,"self_rank":2,"page":1,"page_size":20,"total_entries":5,"total_pages":1,"self_entry":self_entry}
     })
 }
 
@@ -165,6 +171,7 @@ pub(super) fn join(
     invite_code: String,
     nickname: String,
     role: String,
+    period: Period,
     request_id: u64,
 ) {
     spawn(proxy, request_id, move || {
@@ -175,7 +182,7 @@ pub(super) fn join(
         let (profile, recovery_codes) =
             leaderboard::join(invite_code.trim(), nickname.trim(), role.trim())?;
         let profile_json = leaderboard::profile_summary(Some(&profile));
-        let board = leaderboard::board(Some(&profile), Period::Today, 1)?;
+        let board = leaderboard::board(Some(&profile), period, 1)?;
         Ok(json!({
             "profile": profile_json,
             "recovery_codes": recovery_codes,
@@ -184,14 +191,19 @@ pub(super) fn join(
     });
 }
 
-pub(super) fn recover(proxy: EventLoopProxy<UiEvent>, recovery_code: String, request_id: u64) {
+pub(super) fn recover(
+    proxy: EventLoopProxy<UiEvent>,
+    recovery_code: String,
+    period: Period,
+    request_id: u64,
+) {
     spawn(proxy, request_id, move || {
         ensure!(
             leaderboard::load_profile()?.is_none(),
             "Cannot recover: already joined"
         );
         let (profile, recovery_days) = leaderboard::recover(recovery_code.trim())?;
-        let board = leaderboard::board(Some(&profile), Period::Today, 1)?;
+        let board = leaderboard::board(Some(&profile), period, 1)?;
         Ok(json!({
             "profile": leaderboard::profile_summary(Some(&profile)),
             "board": board,
@@ -203,14 +215,14 @@ pub(super) fn recover(proxy: EventLoopProxy<UiEvent>, recovery_code: String, req
     });
 }
 
-pub(super) fn recovery_codes(proxy: EventLoopProxy<UiEvent>, request_id: u64) {
+pub(super) fn recovery_codes(proxy: EventLoopProxy<UiEvent>, period: Period, request_id: u64) {
     spawn(proxy, request_id, move || {
         let profile = leaderboard::load_profile()?.context("Leaderboard membership is missing")?;
         let recovery_codes = leaderboard::regenerate_recovery_codes(&profile)?;
         Ok(json!({
             "profile": leaderboard::profile_summary(Some(&profile)),
             "recovery_codes": recovery_codes,
-            "board": leaderboard::board(Some(&profile), Period::Today, 1)?
+            "board": leaderboard::board(Some(&profile), period, 1)?
         }))
     });
 }

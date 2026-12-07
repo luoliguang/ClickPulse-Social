@@ -38,7 +38,7 @@ function app(platform='macos',legacyWebKit=false,reducedMotion=false){
   };
   const nav=['overview','history','keys','share','leaderboard','settings'].map(id=>{const button=new Element();button.dataset.page=id;return button;});
   const pages=nav.map(button=>get(button.dataset.page));
-  const leaderboardPeriods=['today','week'].map(period=>{const button=new Element();button.dataset.leaderboardPeriod=period;return button;});
+  const leaderboardPeriods=['today','week','all'].map(period=>{const button=new Element();button.dataset.leaderboardPeriod=period;return button;});
   const leaderboardJoinModes=['new','recover'].map(mode=>{const button=new Element();button.dataset.joinMode=mode;return button;});
   const settingsLinks=['personalization-settings','handoff-settings','capture-settings','storage-settings','app-settings'].map(id=>{const b=new Element();b.dataset.settingsSection=id;return b;});
   for(const id of ['handoff-settings','capture-settings'])get(id).hidden=true;
@@ -1283,6 +1283,75 @@ test('leaderboard period changes preserve old rows while loading and nickname ed
   assert.equal(a.get('leaderboard-name-form').hidden,true);assert.equal(a.get('leaderboard-profile-name').textContent,'Luo Yang');
   a.get('leaderboard-name-edit').fire();a.get('leaderboard-name-input').value='Taken';a.get('leaderboard-name-save').fire();a.window.receiveLeaderboardError('Nickname is already in use');
   assert.equal(a.get('leaderboard-name-form').hidden,false,'a failed rename stays editable');assert.equal(a.get('leaderboard-name-input').disabled,false);
+});
+
+test('cumulative leaderboard drops honors, explains its scope and never borrows dated totals',()=>{
+  const a=app(),sent=[];a.window.ipc.postMessage=message=>sent.push(JSON.parse(message));
+  const entries=[
+    {rank:1,member_id:'other',nickname:'Mika',role:'other',keyboard:9,mouse:1,total:10},
+    {rank:2,member_id:'self',nickname:'Luo',role:'developer',keyboard:4,mouse:2,total:6,is_self:true}
+  ];
+  const state=(period,extra={})=>({profile:{joined:true,nickname:'Luo',member_id:'self'},board:{period,page:1,total_pages:1,total_entries:2,self_rank:2,starts_on:period==='all'?null:'2026-11-16',ends_on:period==='all'?null:'2026-11-16',entries,...extra}});
+  a.window.receiveLeaderboard(state('today'));a.window.receiveLeaderboard(state('today'));
+  assert.equal(a.get('leaderboard-honor-column').hidden,false);
+  assert.equal(a.get('leaderboard-honor-note').hidden,false);
+  assert.equal(a.get('leaderboard-rows').children[0].children.length,6);
+  a.leaderboardPeriods[2].fire();sent.length=0;
+  assert.equal(a.get('leaderboard-period-segments').dataset.period,'all');
+  assert.equal(a.get('leaderboard-board').dataset.period,'all');
+  assert.equal(a.get('leaderboard-honor-column').hidden,true);
+  assert.equal(a.get('leaderboard-honor-note').hidden,true);
+  assert.equal(a.get('leaderboard-rows').children.length,0,'dated totals are never shown under the cumulative label');
+  assert.equal(a.get('leaderboard-range').textContent,messages.en['leaderboard.all_range']);
+  assert.equal(a.leaderboardPeriods[2].attributes['aria-pressed'],'true');
+  assert.equal(a.leaderboardPeriods[1].attributes['aria-pressed'],'false');
+  a.window.receiveLeaderboard(state('all'));
+  const rows=a.get('leaderboard-rows').children;
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].children.length,5,'the honor cell is removed for every row');
+  assert.equal(rows[0].children[2].textContent,'9','keyboard follows the member column');
+  assert.equal(a.get('leaderboard-range').textContent,messages.en['leaderboard.all_range']);
+  assert.equal(a.get('leaderboard-sync-status').textContent,'Current rank: #2');
+  assert.equal(a.get('leaderboard-count').textContent,'2 / 2 shown');
+  a.leaderboardPeriods[1].fire();
+  assert.equal(a.get('leaderboard-rows').children.length,0,'cumulative totals do not stand in for a dated board');
+});
+
+test('a failed cumulative request reports inside the board instead of claiming nobody synced',()=>{
+  const a=app(),sent=[];a.window.ipc.postMessage=message=>sent.push(JSON.parse(message));
+  const entries=[{rank:1,member_id:'self',nickname:'Luo',role:'developer',keyboard:4,mouse:2,total:6,is_self:true}];
+  const today={profile:{joined:true,nickname:'Luo',member_id:'self'},board:{period:'today',page:1,total_pages:1,total_entries:1,self_rank:1,starts_on:'2026-11-16',ends_on:'2026-11-16',entries,honor_rules:null,devices:[]}};
+  a.window.receiveLeaderboard(today);a.window.receiveLeaderboard(today);a.leaderboardPeriods[2].fire();const requestId=sent[sent.length-1].request_id;
+  a.window.receiveLeaderboardError(requestId,'leaderboard_server_rate_limited');
+  assert.equal(a.get('leaderboard-rows').children.length,0);
+  assert.equal(a.get('leaderboard-empty').hidden,false,'the failure is reported where the reader is looking');
+  assert.equal(a.get('leaderboard-empty').textContent,messages.en['leaderboard.error.rate_limited']);
+  assert.equal(a.get('leaderboard-count').textContent,'');
+  assert.equal(a.get('leaderboard-error').hidden,true,'the page-level alert does not repeat the same failure');
+  a.window.receiveLeaderboard({profile:{joined:true,nickname:'Luo',member_id:'self'},board:{period:'all',page:1,total_pages:0,total_entries:0,self_rank:null,starts_on:null,ends_on:null,entries:[],honor_rules:null,devices:[]}});
+  assert.equal(a.get('leaderboard-empty').textContent,messages.en['leaderboard.empty'],'a real empty answer restores the empty copy');
+  assert.equal(a.get('leaderboard-empty').hidden,false);
+  assert.equal(a.get('leaderboard-count').textContent,'0 / 0 shown');
+});
+test('recovery codes still surface when a dated board arrives on the cumulative tab',()=>{
+  const a=app(),sent=[];a.window.ipc.postMessage=message=>sent.push(JSON.parse(message));
+  const entries=[
+    {rank:1,member_id:'other',nickname:'Mika',role:'other',keyboard:9,mouse:1,total:10},
+    {rank:2,member_id:'self',nickname:'Luo',role:'developer',keyboard:4,mouse:2,total:6,is_self:true}
+  ];
+  const state=(period,extra={})=>({profile:{joined:true,nickname:'Luo',member_id:'self'},board:{period,page:1,total_pages:1,total_entries:2,self_rank:2,starts_on:period==='all'?null:'2026-11-16',ends_on:period==='all'?null:'2026-11-16',self_entry:entries[1],entries,honor_rules:period==='all'?null:[{tier:1,min:0,title:'Keyboard Smoke',tone:'blue',icon:'spark'}],devices:[]},...extra});
+  a.window.receiveLeaderboard(state('today'));a.window.receiveLeaderboard(state('today'));
+  a.leaderboardPeriods[2].fire();
+  a.window.receiveLeaderboard(state('all'));
+  assert.equal(a.get('leaderboard-rows').children.length,2);
+  assert.notEqual(a.get('leaderboard-recovery-codes').hidden,false,'the codes card starts hidden');
+  a.window.receiveLeaderboard(state('today',{recovery_codes:['ABCD-EFGH']}));
+  assert.equal(a.get('leaderboard-recovery-codes').hidden,false,'replacing codes must never be swallowed by a period mismatch');
+  assert.deepEqual([...a.get('leaderboard-recovery-list').children].map(item=>item.textContent),['ABCD-EFGH']);
+  assert.equal(a.get('leaderboard-sync').disabled,false,'the request settles instead of timing out');
+  assert.equal(a.get('leaderboard-rows').children.length,2,'the cumulative board survives the dated response');
+  assert.equal(a.get('leaderboard-honor-column').hidden,true);
+  assert.equal(a.get('leaderboard-range').textContent,messages.en['leaderboard.all_range']);
 });
 
 test('downloaded updates await confirmation in every language and never open a browser',()=>{

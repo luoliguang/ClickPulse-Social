@@ -65,6 +65,7 @@ pub struct Profile {
 pub enum Period {
     Today,
     Week,
+    All,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -92,8 +93,8 @@ pub struct Entry {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Board {
     pub period: Period,
-    pub starts_on: String,
-    pub ends_on: String,
+    pub starts_on: Option<String>,
+    pub ends_on: Option<String>,
     pub entries: Vec<Entry>,
     pub self_rank: Option<u64>,
     #[serde(default)]
@@ -433,6 +434,7 @@ fn board_url(period: Period, page: u64) -> String {
     let period = match period {
         Period::Today => "today",
         Period::Week => "week",
+        Period::All => "all",
     };
     if page <= 1 {
         // Older deployed APIs reject unknown query parameters. Omitting page=1 keeps
@@ -773,6 +775,20 @@ mod tests {
             board_url(Period::Week, 2),
             format!("{API_BASE}/leaderboard?period=week&page=2")
         );
+        assert_eq!(
+            board_url(Period::All, 1),
+            format!("{API_BASE}/leaderboard?period=all")
+        );
+    }
+    #[test]
+    fn all_time_board_has_no_date_range() {
+        let board: Board = serde_json::from_str(
+            r#"{"period":"all","starts_on":null,"ends_on":null,"entries":[],"self_rank":1,"page":1,"page_size":20,"total_entries":0,"total_pages":0}"#,
+        )
+        .unwrap();
+        assert_eq!(board.period, Period::All);
+        assert!(board.starts_on.is_none());
+        assert!(board.ends_on.is_none());
     }
     #[test]
     fn board_tolerates_legacy_payloads_and_reads_pagination_metadata() {

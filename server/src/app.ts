@@ -124,7 +124,7 @@ export function buildApp(options: { removeFile?: RemoveFile; honorDirectory?: st
     trustProxy: '127.0.0.1',
     ajv: { customOptions: { removeAdditional: false } },
   });
-  const boardCache = new Map<string, { expires: number; starts_on: string; ends_on: string; entries: Array<{ rank: number; member_id: string; nickname: string; role: string; avatar: ReturnType<typeof avatar>; keyboard: number; mouse: number; total: number }> }>();
+  const boardCache = new Map<string, { expires: number; starts_on: string | null; ends_on: string | null; entries: Array<{ rank: number; member_id: string; nickname: string; role: string; avatar: ReturnType<typeof avatar>; keyboard: number; mouse: number; total: number }> }>();
   const boardCacheMs = 10_000;
   const honors = new HonorStore(options.honorDirectory ?? join(avatarRoot, 'honor-rules'), message => app.log.warn(message));
   const removeFile = options.removeFile ?? rm;
@@ -729,10 +729,10 @@ export function buildApp(options: { removeFile?: RemoveFile; honorDirectory?: st
   });
 
   app.get('/api/v1/leaderboard', {
-    schema: { querystring: { type: 'object', additionalProperties: false, required: ['period'], properties: { period: { type: 'string', enum: ['today', 'week'] }, page: { type: 'integer', minimum: 1, default: 1 } } } }
+    schema: { querystring: { type: 'object', additionalProperties: false, required: ['period'], properties: { period: { type: 'string', enum: ['today', 'week', 'all'] }, page: { type: 'integer', minimum: 1, default: 1 } } } }
   }, async (request, reply) => {
     if (limiter.isLimited(`board:${request.ip}`, 120, 60_000)) return fail(reply, 429, 'rate_limited', 'Leaderboard is refreshing too frequently');
-    const period = (request.query as { period: 'today' | 'week' }).period;
+    const period = (request.query as { period: 'today' | 'week' | 'all' }).period;
     const requestedPage = (request.query as { page?: number }).page ?? 1;
     let selfId: string | undefined;
     if (request.headers.authorization) {
@@ -741,14 +741,15 @@ export function buildApp(options: { removeFile?: RemoveFile; honorDirectory?: st
     }
     const pageSize = 20;
     const cached = boardCache.get(period);
-    let starts_on = ''; let ends_on = '';
+    let starts_on: string | null; let ends_on: string | null;
     let base: Array<{ rank: number; member_id: string; nickname: string; role: string; avatar: ReturnType<typeof avatar>; keyboard: number; mouse: number; total: number }> = [];
     if (cached && cached.expires > Date.now()) {
       ({ starts_on, ends_on, entries: base } = cached);
     } else {
-      const bounds = periodBounds(period);
-      starts_on = bounds.start; ends_on = bounds.end;
-      const result = await pool.query<MemberRow & { keyboard: string; mouse: string }>(`SELECT m.id,m.nickname,m.avatar_file,m.role,COALESCE(SUM(s.keyboard),0)::text keyboard,COALESCE(SUM(s.mouse),0)::text mouse FROM leaderboard_members m JOIN leaderboard_daily_stats s ON s.member_id=m.id AND s.day BETWEEN $1 AND $2 GROUP BY m.id,m.nickname,m.avatar_file,m.role,m.created_at HAVING SUM(s.keyboard+s.mouse)>0 ORDER BY SUM(s.keyboard+s.mouse) DESC,m.created_at ASC,m.id ASC`, [bounds.start, bounds.end]);
+      const bounds = period === 'all' ? null : periodBounds(period);
+      starts_on = bounds?.start ?? null; ends_on = bounds?.end ?? null;
+      const dayFilter = bounds ? ' AND s.day BETWEEN $1 AND $2' : '';
+      const result = await pool.query<MemberRow & { keyboard: string; mouse: string }>(`SELECT m.id,m.nickname,m.avatar_file,m.role,COALESCE(SUM(s.keyboard),0)::text keyboard,COALESCE(SUM(s.mouse),0)::text mouse FROM leaderboard_members m JOIN leaderboard_daily_stats s ON s.member_id=m.id${dayFilter} GROUP BY m.id,m.nickname,m.avatar_file,m.role,m.created_at HAVING SUM(s.keyboard+s.mouse)>0 ORDER BY SUM(s.keyboard+s.mouse) DESC,m.created_at ASC,m.id ASC`, bounds ? [bounds.start, bounds.end] : []);
       base = result.rows.map((row, index) => ({ rank: index + 1, member_id: row.id, nickname: row.nickname, role: row.role, avatar: avatar(row), keyboard: Number(row.keyboard), mouse: Number(row.mouse), total: Number(row.keyboard) + Number(row.mouse) }));
       boardCache.set(period, { expires: Date.now() + boardCacheMs, starts_on, ends_on, entries: base });
     }
@@ -760,7 +761,7 @@ export function buildApp(options: { removeFile?: RemoveFile; honorDirectory?: st
     const self = selfId ? base.find(entry => entry.member_id === selfId) : undefined;
     const selfRank = self?.rank ?? null;
     const selfEntry = self ? { ...self, is_self: true } : null;
-    const honorRules = await honors.get(period).then(value => publicTiers(value.tiers)).catch(error => {
+    const honorRules = period === 'all' ? null : await honors.get(period).then(value => publicTiers(value.tiers)).catch(error => {
       request.log.error({ err: error, period }, 'Could not read leaderboard honor rules');
       return null;
     });

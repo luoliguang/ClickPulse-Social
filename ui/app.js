@@ -335,9 +335,21 @@ function requestLeaderboard(sync=false,page=1){
   const refresh=sync&&leaderboardState.profile?.joined&&!leaderboardState.profile?.demo;
   send(refresh?'leaderboard_sync':'leaderboard',refresh?{period:leaderboardPeriod,request_id}:{period:leaderboardPeriod,page,request_id});
 }
+function applyLeaderboardPeriodChrome(){
+  const cumulative=leaderboardPeriod==='all';
+  $('leaderboard-board').dataset.period=leaderboardPeriod;$('leaderboard-honor-column').hidden=cumulative;$('leaderboard-honor-note').hidden=cumulative;$('leaderboard-range').classList.toggle('leaderboard-range-explainer',cumulative);$('leaderboard-range').textContent=cumulative?t('leaderboard.all_range'):'';
+  for(const button of document.querySelectorAll('[data-leaderboard-period]')){const active=button.dataset.leaderboardPeriod===leaderboardPeriod;button.classList.toggle('selected',active);button.setAttribute('aria-pressed',String(active));}
+}
+function clearLeaderboardBoardView(){
+  leaderboardPage=0;$('leaderboard-load-more').hidden=true;$('leaderboard-rows').replaceChildren();$('leaderboard-count').textContent='';$('leaderboard-empty').hidden=true;$('leaderboard-sync-status').textContent='';
+}
 function renderLeaderboard(){
-  const {profile={joined:false},board}=leaderboardState,joined=!!profile.joined,activitySupported=profile.activity_supported===true;
-  updateLeaderboardHonorHeading();
+  const {profile={joined:false}}=leaderboardState,cumulative=leaderboardPeriod==='all';
+  // A cumulative board and a dated board never stand in for each other.
+  const stale=cumulative||leaderboardState.board?.period==='all';
+  const board=leaderboardState.board&&(stale?leaderboardState.board.period===leaderboardPeriod:true)?leaderboardState.board:null;
+  const joined=!!profile.joined,activitySupported=profile.activity_supported===true;
+  applyLeaderboardPeriodChrome();updateLeaderboardHonorHeading();
   if(!joined&&leaderboardEditing)setLeaderboardEditing(false);
   $('leaderboard-join').hidden=joined;$('leaderboard-profile').hidden=!joined;
   $('leaderboard-profile-actions').hidden=!!profile.demo;$('leaderboard-name-edit').hidden=!!profile.demo;$('leaderboard-role-edit').disabled=leaderboardBusy;
@@ -348,7 +360,7 @@ function renderLeaderboard(){
     const self=board?.entries?.find(entry=>entry.is_self||entry.member_id===profile.member_id)||board?.self_entry;
     leaderboardAvatar($('leaderboard-avatar'),self?.avatar,profile.nickname);
     $('leaderboard-avatar-delete').hidden=!self?.avatar?.url;
-    $('leaderboard-sync-status').textContent=board?.self_rank?t('leaderboard.my_rank',{rank:n(board.self_rank)}):t('leaderboard.not_ranked');
+    $('leaderboard-sync-status').textContent=board?(board.self_rank?t('leaderboard.my_rank',{rank:n(board.self_rank)}):t('leaderboard.not_ranked')):'';
     $('leaderboard-visibility-row').hidden=!activitySupported;
     $('leaderboard-visibility').checked=activitySupported&&!!profile.activity_visible;
   }
@@ -369,12 +381,12 @@ function renderLeaderboard(){
     const totalValue=Number(entry.total),honor=honors.find(item=>totalValue>=item.min)||LEADERBOARD_HONOR_FALLBACK,honorCell=document.createElement('td'),honorBadge=document.createElement('span'),honorLabel=document.createElement('span'),honorTitle=honor.title??t(`leaderboard.honor.${honor.key}`),honorTooltip=t('leaderboard.honor_tooltip',{title:honorTitle,total:Number.isFinite(totalValue)&&totalValue>=0?n(totalValue):'—',rank:Number.isFinite(rankValue)?n(rankValue):'—'});
     honorCell.className='leaderboard-honor-cell';honorBadge.className=`leaderboard-honor-badge leaderboard-honor-${honor.tone}`;honorBadge.dataset.tooltip=honorTooltip;honorBadge.setAttribute('role','img');honorBadge.setAttribute('aria-label',honorTooltip);honorLabel.className='leaderboard-honor-label';honorLabel.textContent=honorTitle;honorBadge.append(leaderboardHonorIcon(honor.icon),honorLabel);honorCell.append(honorBadge);
     if(joined&&!profile.demo&&activitySupported){row.classList.toggle('leaderboard-clickable',true);row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-label',`${t('leaderboard.activity_title')}: ${entry.nickname}`);row.addEventListener('click',()=>openLeaderboardActivity(entry));row.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openLeaderboardActivity(entry);}});}
-    const keyboard=document.createElement('td'),mouse=document.createElement('td'),sum=document.createElement('td');keyboard.className='leaderboard-number';mouse.className='leaderboard-number';sum.className='leaderboard-number leaderboard-total-cell';keyboard.textContent=n(entry.keyboard);mouse.textContent=n(entry.mouse);sum.textContent=n(entry.total);row.append(rank,member,honorCell,keyboard,mouse,sum);return row;
+    const keyboard=document.createElement('td'),mouse=document.createElement('td'),sum=document.createElement('td');keyboard.className='leaderboard-number';mouse.className='leaderboard-number';sum.className='leaderboard-number leaderboard-total-cell';keyboard.textContent=n(entry.keyboard);mouse.textContent=n(entry.mouse);sum.textContent=n(entry.total);row.append(rank,member,...(cumulative?[]:[honorCell]),keyboard,mouse,sum);return row;
   });
-  const body=$('leaderboard-rows');body.replaceChildren(...rows);$('leaderboard-empty').hidden=rows.length!==0;
-  $('leaderboard-range').textContent=board?`${board.starts_on} — ${board.ends_on}`:'';
+  const body=$('leaderboard-rows');body.replaceChildren(...rows);$('leaderboard-empty').classList.toggle('is-error',false);$('leaderboard-empty').textContent=t('leaderboard.empty');$('leaderboard-empty').hidden=!board||rows.length!==0;
+  $('leaderboard-range').textContent=cumulative?t('leaderboard.all_range'):board?`${board.starts_on} — ${board.ends_on}`:'';
   const shown=rendered.length,hasTotals=Number(board?.total_pages)>0||Number(board?.total_entries)>0,total=hasTotals?Number(board.total_entries):shown;
-  $('leaderboard-count').textContent=t('leaderboard.showing',{shown:n(shown),total:n(total)});
+  $('leaderboard-count').textContent=board?t('leaderboard.showing',{shown:n(shown),total:n(total)}):'';
   $('leaderboard-load-more').hidden=!board||board.page>=Math.min(board.total_pages,LEADERBOARD_MAX_PAGES);
   if(body.animate&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches)body.animate([{opacity:.25},{opacity:1}],{duration:160,easing:'ease-out'});
   requestLeaderboardDevices();
@@ -382,7 +394,7 @@ function renderLeaderboard(){
 window.receiveLeaderboard=(requestId,state)=>{
   if(state===undefined){state=requestId;requestId=leaderboardRequestId;}
   if(requestId!==leaderboardRequestId)return;
-  if(state.board?.period&&state.board.period!==leaderboardPeriod)return;
+  if(state.board?.period&&state.board.period!==leaderboardPeriod)state={...state,board:leaderboardState.board?.period===leaderboardPeriod?leaderboardState.board:null};
   const renamed=leaderboardRenamePending&&state.profile?.nickname===leaderboardRenameValue;
   if(leaderboardRenamePending&&!renamed)return;
   clearLeaderboardRequestTimer();
@@ -438,7 +450,7 @@ function leaderboardErrorMessage(message){
   }
   return text.startsWith('http status: ')?t('leaderboard.error.server'):text;
 }
-window.receiveLeaderboardError=(requestId,message)=>{if(message===undefined){message=requestId;requestId=leaderboardRequestId;}if(requestId!==leaderboardRequestId)return;clearLeaderboardRequestTimer();leaderboardRenamePending=false;leaderboardRenameValue='';setLeaderboardBusy(false);renderLeaderboard();$('leaderboard-error').textContent=leaderboardErrorMessage(message);$('leaderboard-error').hidden=false;};
+window.receiveLeaderboardError=(requestId,message)=>{if(message===undefined){message=requestId;requestId=leaderboardRequestId;}if(requestId!==leaderboardRequestId)return;clearLeaderboardRequestTimer();leaderboardRenamePending=false;leaderboardRenameValue='';setLeaderboardBusy(false);renderLeaderboard();const text=leaderboardErrorMessage(message);const inline=!!leaderboardState.profile?.joined&&!$('leaderboard-rows').children.length;$('leaderboard-count').textContent='';$('leaderboard-empty').textContent=inline?text:t('leaderboard.empty');$('leaderboard-empty').classList.toggle('is-error',inline);$('leaderboard-empty').hidden=!inline;$('leaderboard-error').textContent=text;$('leaderboard-error').hidden=inline;};
 window.receiveLeaderboardCancelled=requestId=>{if(requestId===undefined)requestId=leaderboardRequestId;if(requestId!==leaderboardRequestId)return;clearLeaderboardRequestTimer();setLeaderboardBusy(false);};
 let leaderboardDevicesMember=null;
 function requestLeaderboardDevices(){
@@ -528,7 +540,7 @@ $('leaderboard-recovery-copy')?.addEventListener('click',async()=>{
 $('leaderboard-recovery-done')?.addEventListener('click',()=>{$('leaderboard-recovery-codes').hidden=true;});
 for(const button of document.querySelectorAll('[data-leaderboard-period]'))button.addEventListener('click',()=>{
   if(leaderboardBusy||button.dataset.leaderboardPeriod===leaderboardPeriod)return;
-  leaderboardPeriod=button.dataset.leaderboardPeriod;$('leaderboard-period-segments').dataset.period=leaderboardPeriod;document.querySelectorAll('[data-leaderboard-period]').forEach(item=>item.classList.toggle('selected',item===button));updateLeaderboardHonorHeading();requestLeaderboard(false);
+  const previous=leaderboardPeriod;leaderboardPeriod=button.dataset.leaderboardPeriod;$('leaderboard-period-segments').dataset.period=leaderboardPeriod;applyLeaderboardPeriodChrome();updateLeaderboardHonorHeading();if(previous==='all'||leaderboardPeriod==='all')clearLeaderboardBoardView();requestLeaderboard(false);
 });
 $('leaderboard-sync')?.addEventListener('click',()=>requestLeaderboard(true));
 $('leaderboard-name-edit')?.addEventListener('click',()=>setLeaderboardEditing(true));

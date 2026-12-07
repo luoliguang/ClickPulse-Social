@@ -1038,6 +1038,7 @@ pub fn run(
                                     invite_code,
                                     nickname,
                                     role,
+                                    leaderboard_period,
                                     request_id,
                                 );
                             }
@@ -1053,6 +1054,7 @@ pub fn run(
                                 leaderboard::recover(
                                     snapshot_proxy.clone(),
                                     recovery_code,
+                                    leaderboard_period,
                                     request_id,
                                 );
                             }
@@ -1060,7 +1062,11 @@ pub fn run(
                         Request::LeaderboardRecoveryCodes { request_id } => {
                             if !demo && !source_mode && runtime.is_some() {
                                 leaderboard_syncing = true;
-                                leaderboard::recovery_codes(snapshot_proxy.clone(), request_id);
+                                leaderboard::recovery_codes(
+                                    snapshot_proxy.clone(),
+                                    leaderboard_period,
+                                    request_id,
+                                );
                             }
                         }
                         Request::LeaderboardDevices { request_id } => {
