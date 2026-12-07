@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 · 2026-12-07
+
+### New
+
+- Rank members on an all-time leaderboard that sums every synced day instead of resetting each week.
+- Let administrators set the honor tiers each leaderboard awards.
+- Rebuild the administrator console around member detail pages, per-day upload coverage, and charts with date ranges and tooltips.
+- Pick any date from one in-app calendar across Daily Card, Daily Trend, Activity Calendar and Daily Records.
+- Read About and feedback on their own sidebar page.
+
+### Improved
+
+- Add interactive date ranges and hover tooltips to the desktop activity charts.
+- Make the administrator sign-in and dashboard easier to scan with clearer layout and theme-aware colors.
+
+### Fixed
+
+- Hide the all-time board and return to today when the leaderboard service predates it, instead of showing an unhelpful update prompt.
+
 ## 0.4.13 · 2026-12-04
 
 ### New

@@ -171,6 +171,11 @@ def release_notes(version, repository, revision, private=False, *, artwork_revis
                    '- Share daily activity with a redesigned report card and clearer date ranges.\n'
                    '- Recognize leaderboard achievements with a more expressive honor-tier hierarchy.\n'
                    '- Copy generated share cards to the Windows clipboard reliably.\n')
+    elif version == '0.5.0':
+        changes = ('- Rank members on an all-time leaderboard that sums every synced day.\n'
+                   '- Configure leaderboard honor tiers from the administrator console.\n'
+                   '- Pick dates from one in-app calendar across every desktop date field.\n'
+                   '- Read a rebuilt administrator console with member detail pages and chart tooltips.\n')
     elif version == '0.4.13':
         changes = ('- Inspect, repair, and merge leaderboard members from the administrator page.\n'
                    '- Keep syncing the remaining days when one day already has a higher stored total.\n'
