@@ -228,9 +228,8 @@ function closeFeedback(){
   for(const surface of [document.querySelector('main'),document.querySelector('.sidebar'),$('mini-widget')])surface.inert=false;
   feedbackPreviousFocus?.focus();
 }
-$('feedback-nav')?.addEventListener('click',openFeedback);
 $('feedback-open')?.addEventListener('click',openFeedback);
-for(const link of document.querySelectorAll('#about-settings [data-github-link]'))link.addEventListener('click',event=>{
+for(const link of document.querySelectorAll('.about-card [data-github-link]'))link.addEventListener('click',event=>{
   event.preventDefault();
   send('github_link',{target:link.dataset.githubLink});
 });
@@ -707,7 +706,7 @@ window.receiveDataBusy=busy=>{
 let historyPage=0,calendarLayout='',historySignature='';
 let calendarCells=new Map();
 const H=ClickPulseHistory;
-const titles={overview:'page.overview',history:'page.history',keys:'page.keys',share:'page.share',leaderboard:'page.leaderboard',settings:'page.settings'};
+const titles={overview:'page.overview',history:'page.history',keys:'page.keys',share:'page.share',leaderboard:'page.leaderboard',settings:'page.settings',about:'page.about'};
 const sportView=typeof ClickPulseSport==='undefined'?null:ClickPulseSport.createView({document,window,translate:t,formatSpeed:value=>I.decimal(value,1),send});
 window.receiveSport=sample=>sportView?.receive(recordingPaused===null?sample:{...sample,paused:recordingPaused});
 window.receivePaused=paused=>{
@@ -1034,10 +1033,14 @@ for(const link of settingsLinks)link.addEventListener('click',()=>{
   target.focus({preventScroll:true});
   target.scrollIntoView({block:'start',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 });
-document.querySelectorAll('nav button[data-page]').forEach(button=>button.addEventListener('click',()=>{
+const pageButtons=document.querySelectorAll('nav button[data-page]');
+for(const button of pageButtons)button.addEventListener('click',()=>{
   Dropdowns.closeAll();datePicker.close(false);
   const previousPage=page;page=button.dataset.page;
-  document.querySelectorAll('nav button[data-page]').forEach(b=>b.classList.toggle('selected',b===button));
+  for(const item of pageButtons){
+    item.classList.toggle('selected',item===button);
+    item.setAttribute('aria-current',item===button?'page':'false');
+  }
   document.querySelectorAll('.page').forEach(el=>el.hidden=el.id!==page);
   if(page!==previousPage){const incoming=$(page);incoming.classList.toggle('page-enter',false);void incoming.offsetWidth;incoming.classList.toggle('page-enter',true);}
   updateHeading();syncSettingsNavigation();
@@ -1045,7 +1048,7 @@ document.querySelectorAll('nav button[data-page]').forEach(button=>button.addEve
   window.updateSportActivity();
   if(page==='leaderboard')requestLeaderboard(false);
   if(data)window.receive(data);
-}));
+});
 const trendFilter=createDateFilter('trend','14'),calendarFilter=createDateFilter('calendar','all'),historyFilter=createDateFilter('history','all');
 $('pause').addEventListener('click',()=>send('pause'));
 for(const id of ['permission','settings-permission'])$(id).addEventListener('click',()=>send('permission'));

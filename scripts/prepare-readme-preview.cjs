@@ -130,7 +130,7 @@ const boot = `(() => {
   }};
   window.receiveView(view);window.receive(snapshot);
   const page = options.get('page') || 'overview';
-  if(['history','keys','settings'].includes(page))document.querySelector('nav button[data-page="'+page+'"]').click();
+  if(['history','keys','settings','about'].includes(page))document.querySelector('nav button[data-page="'+page+'"]').click();
   if(page === 'keys' && options.get('view') === 'treemap')document.getElementById('keyboard-view-toggle').click();
   document.fonts.ready.then(() => document.documentElement.dataset.previewReady='true');
 })();`;

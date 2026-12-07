@@ -36,7 +36,7 @@ function app(platform='macos',legacyWebKit=false,reducedMotion=false){
     if(!nodes.has(id))nodes.set(id,new Element(id));
     const node=nodes.get(id);node.ownerDocument=document;return node;
   };
-  const nav=['overview','history','keys','share','leaderboard','settings'].map(id=>{const button=new Element();button.dataset.page=id;return button;});
+  const nav=['overview','history','keys','share','leaderboard','settings','about'].map(id=>{const button=id==='about'?get('about-nav'):new Element();button.dataset.page=id;return button;});
   const pages=nav.map(button=>get(button.dataset.page));
   const leaderboardPeriods=['today','week','all'].map(period=>{const button=new Element();button.dataset.leaderboardPeriod=period;return button;});
   const leaderboardJoinModes=['new','recover'].map(mode=>{const button=new Element();button.dataset.joinMode=mode;return button;});
@@ -958,6 +958,21 @@ test('Settings links track conditional groups and respect reduced motion',()=>{
   assert.equal(a.settingsLinks.find(b=>b.dataset.settingsSection==='handoff-settings').hidden,true);
   assert.equal(a.settingsLinks.find(b=>b.dataset.settingsSection==='capture-settings').hidden,true);
   assert.equal(a.settingsLinks[0].attributes['aria-current'],'location');
+});
+
+test('About & feedback is a standalone page with its own sidebar entry',()=>{
+  const a=app();a.window.receive(snapshot());
+  a.navigate('settings');assert.equal(a.get('about').hidden,true);
+  a.navigate('about');
+  assert.equal(a.get('page-title').textContent,messages.en['page.about']);
+  assert.equal(a.get('page-description').textContent,messages.en['page.about.description']);
+  assert.equal(a.get('page-description').hidden,false);
+  assert.equal(a.get('about').hidden,false);
+  assert.equal(a.get('settings').hidden,true);
+  assert.equal(a.get('settings-subnav').hidden,true);
+  assert.equal(a.get('settings-nav').attributes['aria-expanded'],'false');
+  assert.equal(a.get('about-nav').attributes['aria-current'],'page');
+  a.navigate('overview');assert.equal(a.get('about-nav').attributes['aria-current'],'false');
 });
 
 test('time zone choices persist across locale changes and stale-zone snapshots are ignored',()=>{
