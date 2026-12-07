@@ -107,8 +107,9 @@ test('daily card page renders local data and restores versioned preferences',()=
   assert.doesNotMatch(a.get('share-preview').innerHTML,/00:00/);
 });
 
-const shareCell=(a,day)=>a.get('share-cal-grid').children.flatMap(row=>row.children).find(cell=>cell.dataset.day===day);
-const shareMonthCell=(a,month)=>a.get('share-cal-month-grid').children.find(cell=>cell.dataset.month===month);
+const shareCell=(a,day)=>a.get('date-cal-grid').children.flatMap(row=>row.children).find(cell=>cell.dataset.day===day);
+const dateLabel=trigger=>trigger.children[0].textContent;
+const shareMonthCell=(a,month)=>a.get('date-cal-month-grid').children.flatMap(row=>row.children).find(cell=>cell.dataset.month===month);
 
 test('share calendar keeps historical and empty dates across snapshots, period changes and midnight',()=>{
   const a=app(),s=snapshot();
@@ -116,21 +117,18 @@ test('share calendar keeps historical and empty dates across snapshots, period c
   a.window.receive(s);a.navigate('share');
   const period=a.get('share-period'),today=a.get('share-today'),value=a.get('share-date-value');
   a.get('share-date-trigger').fire('click');
-  assert.equal(a.get('share-date-overlay').hidden,false);
+  assert.equal(a.get('picker-overlay').hidden,false);
   assert.equal(a.get('share-date-trigger').attributes['aria-expanded'],'true');
-  a.get('share-cal-title').fire('click');
-  a.get('share-cal-year-prev').click();a.get('share-cal-year-prev').click();
+  a.get('date-cal-title').fire('click');
+  a.get('date-cal-year-prev').click();a.get('date-cal-year-prev').click();
   shareMonthCell(a,'2024-01').click();
-  assert.equal(a.get('share-cal-title').textContent,'January 2024');
-  a.get('share-cal-prev').click();
-  assert.equal(a.get('share-cal-title').textContent,'December 2023');
-  assert.ok(a.get('share-cal-grid').children.flatMap(row=>row.children).filter(cell=>cell.dataset.day<'2024-01-01').every(cell=>cell.disabled===true),'days before the first record stay disabled');
-  a.get('share-cal-next').click();
+  assert.equal(a.get('date-cal-title').textContent,'January 2024');
+  assert.equal(a.get('date-cal-prev').disabled,true);
   assert.equal(shareCell(a,'2024-01-01').disabled,undefined);
   assert.match(shareCell(a,'2024-01-01').className,/has-data/);
   assert.equal(shareCell(a,'2024-01-02').disabled,undefined,'empty days inside the range stay selectable');
   shareCell(a,'2024-01-02').click();
-  assert.equal(a.get('share-date-overlay').hidden,true);
+  assert.equal(a.get('picker-overlay').hidden,true);
   assert.equal(a.get('share-date-trigger').attributes['aria-expanded'],'false');
   assert.equal(value.textContent,'January 2, 2024');
   assert.equal(today.attributes['aria-pressed'],'false');
@@ -147,44 +145,44 @@ test('share calendar bounds, month jump and keyboard navigation stay inside reco
   const a=app(),s=snapshot();s.history_days.push({day:'2024-01-01',counts:{keyboard:40,mouse:3}});
   a.window.receive(s);a.navigate('share');
   a.get('share-date-trigger').fire('click');
-  const grid=a.get('share-cal-grid');
-  assert.equal(a.get('share-cal-title').textContent,'October 2026');
-  assert.equal(a.get('share-cal-next').disabled,true,'the current month has no next month');
+  const grid=a.get('date-cal-grid');
+  assert.equal(a.get('date-cal-title').textContent,'October 2026');
+  assert.equal(a.get('date-cal-next').disabled,true,'the current month has no next month');
   assert.equal(shareCell(a,'2026-10-07').attributes['aria-current'],'date');
   assert.match(shareCell(a,'2026-10-07').className,/has-data/);
   assert.equal(shareCell(a,'2026-10-08').disabled,true,'future days stay disabled');
   assert.equal(shareCell(a,'2026-10-06').disabled,undefined);
-  a.get('share-cal-prev').click();
-  assert.equal(a.get('share-cal-title').textContent,'September 2026');
-  a.get('share-cal-title').fire('click');
-  assert.equal(a.get('share-cal-months').hidden,false);
-  assert.equal(a.get('share-cal-grid').hidden,true);
-  assert.equal(a.get('share-date-hint').hidden,true);
+  a.get('date-cal-prev').click();
+  assert.equal(a.get('date-cal-title').textContent,'September 2026');
+  a.get('date-cal-title').fire('click');
+  assert.equal(a.get('date-cal-months').hidden,false);
+  assert.equal(a.get('date-cal-grid').hidden,true);
+  assert.equal(a.get('picker-hint').hidden,true);
   assert.equal(shareMonthCell(a,'2026-11').disabled,true,'months after today stay disabled');
   assert.equal(shareMonthCell(a,'2026-01').disabled,undefined);
-  a.get('share-cal-year-prev').click();
-  assert.equal(a.get('share-cal-year-label').textContent,'2025');
+  a.get('date-cal-year-prev').click();
+  assert.equal(a.get('date-cal-year-label').textContent,'2025');
   shareMonthCell(a,'2025-01').click();
-  assert.equal(a.get('share-cal-months').hidden,true);
-  assert.equal(a.get('share-cal-title').textContent,'January 2025');
+  assert.equal(a.get('date-cal-months').hidden,true);
+  assert.equal(a.get('date-cal-title').textContent,'January 2025');
   assert.equal(a.context.document.activeElement.dataset.day,'2025-01-01');
   grid.fire('keydown',{key:'ArrowRight'});
   assert.equal(shareCell(a,'2025-01-02').tabIndex,0);
   grid.fire('keydown',{key:'Home'});assert.equal(shareCell(a,'2024-12-30').tabIndex,0);
   grid.fire('keydown',{key:'End'});assert.equal(shareCell(a,'2025-01-05').tabIndex,0);
   for(let step=0;step<8;step++)grid.fire('keydown',{key:'ArrowLeft'});
-  assert.equal(a.get('share-cal-title').textContent,'December 2024');
+  assert.equal(a.get('date-cal-title').textContent,'December 2024');
   for(let step=0;step<400;step++)grid.fire('keydown',{key:'PageUp'});
-  assert.equal(a.get('share-cal-title').textContent,'January 2024');
+  assert.equal(a.get('date-cal-title').textContent,'January 2024');
   assert.equal(shareCell(a,'2024-01-28').tabIndex,0);
   grid.fire('keydown',{key:'PageUp'});
-  assert.equal(a.get('share-cal-title').textContent,'January 2024');
+  assert.equal(a.get('date-cal-title').textContent,'January 2024');
   assert.equal(shareCell(a,'2024-01-28').tabIndex,0,'navigation stops at the first recorded month');
   grid.fire('keydown',{key:'ArrowLeft'});
   assert.equal(shareCell(a,'2024-01-27').tabIndex,0);
-  grid.fire('keydown',{key:'ArrowUp'});assert.equal(a.get('share-cal-title').textContent,'January 2024');
-  a.get('share-cal-next').click();
-  assert.equal(a.get('share-cal-title').textContent,'February 2024');
+  grid.fire('keydown',{key:'ArrowUp'});assert.equal(a.get('date-cal-title').textContent,'January 2024');
+  a.get('date-cal-next').click();
+  assert.equal(a.get('date-cal-title').textContent,'February 2024');
 });
 
 test('Mini ignores stale timezone results and needs no full snapshot to show errors',()=>{
@@ -857,6 +855,66 @@ test('the thirty-day trend range uses thirty dates and survives refresh and lang
   a.selectRange(90);assert.equal(bars().length,180);
 });
 
+
+test('desktop date fields use the in-app picker for markup and dynamically created fields',()=>{
+  const {readdirSync}=require('node:fs');
+  for(const file of readdirSync('ui').filter(name=>/\.(?:html|js)$/.test(name))){
+    assert.doesNotMatch(readFileSync('ui/'+file,'utf8'),/\btype\s*=\s*["'`]date["'`]|setAttribute\(\s*['"]type['"]\s*,\s*['"]date['"]|\.showPicker\(/i,file);
+  }
+});
+
+test('all three range filters edit independent drafts with the shared calendar',()=>{
+  const a=app(),s=snapshot(),kept={};a.window.receive(s);
+  for(const name of ['trend','calendar','history']){
+    a.navigate(name==='history'?'history':'overview');
+    const select=a.get(name+'-range-select'),editor=a.get(name+'-dates');
+    const open=()=>{select.value='custom';select.fire('change');};
+    open();
+    const start=editor.children[0].children[1],end=editor.children[1].children[1];
+    start.click();assert.equal(a.get('picker-title').textContent,messages.en['chart.from']);
+    a.get('date-cal-title').click();shareMonthCell(a,'2026-09').click();shareCell(a,'2026-09-10').click();
+    assert.equal(a.context.document.activeElement,start);
+    end.click();assert.equal(shareCell(a,'2026-09-09'),undefined);
+    a.get('date-cal-prev').click();assert.equal(shareCell(a,'2026-09-09').disabled,true);
+    shareCell(a,'2026-09-12').click();
+    assert.equal(select.value,'custom');
+    a.window.receive(s);editor.fire('submit');
+    assert.equal(select.value,'applied');assert.equal(editor.hidden,true);
+    open();assert.match(dateLabel(start),/Sep 10/);assert.match(dateLabel(end),/Sep 12/);
+    start.click();a.get('picker-today').click();assert.equal(dateLabel(start),dateLabel(end));
+    end.click();a.get('picker-cancel').click();assert.equal(a.context.document.activeElement,end);
+    editor.children[3].click();open();assert.match(dateLabel(start),/Sep 10/);assert.match(dateLabel(end),/Sep 12/);
+    kept[name]=[dateLabel(start),dateLabel(end)];start.click();a.get('picker-cancel').click();
+  }
+  a.navigate('overview');
+  const trend=a.get('trend-dates');a.get('trend-range-select').value='custom';a.get('trend-range-select').fire('change');
+  assert.match(dateLabel(trend.children[0].children[1]),/Sep 10/,'another filter keeps its own draft');
+  assert.deepEqual(kept,{trend:['Sep 10, 2026','Sep 12, 2026'],calendar:['Sep 10, 2026','Sep 12, 2026'],history:['Sep 10, 2026','Sep 12, 2026']});
+});
+
+test('the calendar dialog survives a live refresh, keeps focus and re-clamps its bounds',()=>{
+  const a=app(),s=snapshot();a.window.receive(s);
+  a.get('trend-range-select').value='custom';a.get('trend-range-select').fire('change');
+  a.get('trend-dates').children[0].children[1].click();
+  const focused=a.context.document.activeElement.dataset.day;
+  assert.equal(shareCell(a,'2026-10-08').disabled,true);
+  s.now='2026-10-09T00:05:00-07:00';a.window.receive(s);
+  assert.equal(a.get('picker-overlay').hidden,false,'an open dialog stays open across snapshots');
+  assert.equal(a.context.document.activeElement.dataset.day,focused,'focus stays on the browsed day');
+  assert.equal(shareCell(a,'2026-10-09').disabled,undefined,'the refreshed bounds allow the new today');
+  assert.equal(shareCell(a,'2026-10-10').disabled,true);
+  a.get('picker-cancel').click();assert.equal(a.get('picker-overlay').hidden,true);
+});
+
+test('days before the first record are disabled inside a month that straddles the bound',()=>{
+  const a=app(),s=snapshot();s.history_days.push({day:'2024-01-03',counts:{keyboard:40,mouse:3}});
+  a.window.receive(s);a.navigate('share');a.get('share-date-trigger').fire('click');
+  a.get('date-cal-title').fire('click');a.get('date-cal-year-prev').click();a.get('date-cal-year-prev').click();
+  shareMonthCell(a,'2024-01').click();
+  assert.equal(shareCell(a,'2024-01-01').disabled,true,'the first two January days precede the bound');
+  assert.equal(shareCell(a,'2024-01-02').disabled,true);
+  assert.equal(shareCell(a,'2024-01-03').disabled,undefined);
+});
 
 test('custom date editor hands control back to a quick range before it is applied',()=>{
   const a=app(),s=snapshot();

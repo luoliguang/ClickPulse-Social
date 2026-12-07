@@ -1,8 +1,12 @@
 # ClickPulse design decisions
 
-This file records confirmed decisions for the Web admin console (`/admin`). It is served by the [TypeScript service](server/README.md). Check the relevant components and tokens before making changes. Record discrepancies between the running UI and these decisions as defects or open questions.
+This file records confirmed decisions for the desktop WebView and the Web admin console (`/admin`). Check the relevant components and tokens before making changes. Record discrepancies between the running UI and these decisions as defects or open questions.
 
-## Confirmed decisions
+## Desktop date selection
+
+Daily Card, Daily Trend, Activity Calendar and Daily Records share one calendar dialog. Bind a desktop date button with `datePicker.bind({trigger, title, value, bounds, commit})` in `ui/app.js`. The field supplies a localized title key, its current ISO date, inclusive `{first, today}` bounds and a selection handler. Use `createDateFilter` for chart ranges so both endpoints stay in a draft until Apply. Daily Card updates its preview on selection.
+
+## Web admin decisions
 
 ### Admin sign-in
 

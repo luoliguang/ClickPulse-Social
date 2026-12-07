@@ -734,140 +734,158 @@ window.setInterfaceTimeZone=value=>{
   }catch{window.toast(t('settings.timezone_unavailable'));return false;}
 };
 let shareSettings=ClickPulseShare.normalizeSettings(),shareDay='',sharePeriod='day',shareFollowsToday=true,shareExportBusy=false;
-let shareCalendarOpen=false,shareCalendarMonthsOpen=false,shareCalendarMonth='',shareCalendarYear=0,shareCalendarFocus='',shareCalendarPreviousFocus=null;
-const shareCalendarCells=new Map(),shareCalendarMonthCells=new Map();
 const shareControlIds={show_keyboard:'share-keyboard',show_mouse:'share-mouse',show_peak:'share-peak',show_qr:'share-qr',show_brand:'share-brand',privacy:'share-privacy'};
 function shareCopy(){
   const time=value=>I.date(value,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   return {number:n,date:value=>I.day(value,{year:'numeric',month:'long',day:'numeric'}),period_range:(start,end)=>I.day(start,{month:'short',day:'numeric'})+' – '+I.day(end,{month:'short',day:'numeric'}),period_signature:(days,avg)=>t('share.period_signature',{days,avg}),keyboard:t('common.keyboard'),mouse:t('common.mouse'),peak:(start,end)=>t('share.peak_value',{start:time(start),end:time(end)}),streak:t('share.streak'),days:count=>t('share.days',{count}),scan:t('share.scan'),local_only:t('share.local_only'),total_label:t('share.total_label'),private_total:t('share.private_total'),private_hint:t('share.private_hint'),live_signature:t('share.live_signature'),daily_signature:t('share.daily_signature'),chart_title:t('share.chart_title'),yesterday:t('share.yesterday'),weekly:t('share.weekly'),aria:t('share.card_aria',{date:shareDay})};
 }
-function sharePad(value){return String(value).padStart(2,'0');}
-function shareSerial(day){const parts=day.split('-');return Date.UTC(Number(parts[0]),Number(parts[1])-1,Number(parts[2]));}
-function shareDayOf(ms){const date=new Date(ms);return `${date.getUTCFullYear()}-${sharePad(date.getUTCMonth()+1)}-${sharePad(date.getUTCDate())}`;}
-function shareShiftDay(day,days){return shareDayOf(shareSerial(day)+days*86400000);}
-function shareShiftMonth(day,months){const parts=day.split('-').map(Number),date=new Date(Date.UTC(parts[0],parts[1]-1+months,1)),last=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate();return `${date.getUTCFullYear()}-${sharePad(date.getUTCMonth()+1)}-${sharePad(Math.min(parts[2],last))}`;}
-function shareMonthEnd(month){const parts=month.split('-').map(Number);return shareDayOf(Date.UTC(parts[0],parts[1],0));}
 function shareBounds(){
   const today=data&&data.now?data.now.slice(0,10):'';
   const first=(data&&data.history_days?data.history_days:[]).reduce((min,row)=>row.day<min?row.day:min,today);
   return {first,today};
 }
-function shareActivityDays(){
-  const days=new Set();
-  for(const row of data&&data.history_days?data.history_days:[]){
-    const counts=row.counts||{};
-    if(Number(counts.keyboard||0)+Number(counts.mouse||0)>0)days.add(row.day);
+// One dialog serves all desktop date fields. The opener owns its bounds and commit timing.
+function createDatePicker(){
+  const overlay=$('picker-overlay'),days=$('date-cal-grid'),months=$('date-cal-month-grid');
+  let field=null,focusDay='',focusMonth='',monthMode=false,signature='';
+  const clamp=(value,min,max)=>value<min?min:value>max?max:value;
+  function shiftMonth(day,amount){
+    const date=new Date(day.slice(0,7)+'-01T00:00:00Z');
+    date.setUTCMonth(date.getUTCMonth()+amount);
+    const start=date.toISOString().slice(0,10);
+    date.setUTCMonth(date.getUTCMonth()+1,0);
+    return start.slice(0,8)+String(Math.min(Number(day.slice(8)),date.getUTCDate())).padStart(2,'0');
   }
-  return days;
-}
-function shareCalendarHasFocus(){
-  const overlay=$('share-date-overlay'),active=document.activeElement;
-  return !!(overlay.contains&&active&&overlay.contains(active));
-}
-function focusShareCalendarDay(day){
-  const node=shareCalendarCells.get(day);
-  if(node)node.focus();
-}
-function focusShareCalendarMonth(month){
-  const node=shareCalendarMonthCells.get(month);
-  if(node&&!node.disabled)node.focus();
-}
-function shareCalendarDayInMonth(month){
-  const {first,today}=shareBounds(),start=month+'-01',end=shareMonthEnd(month);
-  if(shareCalendarFocus&&shareCalendarFocus.slice(0,7)===month)return shareCalendarFocus;
-  if(shareDay.slice(0,7)===month)return shareDay;
-  if(today.slice(0,7)===month)return today;
-  const min=first>start?first:start,max=today<end?today:end;
-  return min<=max?min:start;
-}
-function createShareCalendarDay(day,month,first,today,activity){
-  const button=document.createElement('button'),classes=['share-cal-day'];
-  button.type='button';button.dataset.day=day;button.textContent=String(Number(day.slice(8,10)));
-  button.setAttribute('role','gridcell');
-  button.setAttribute('aria-label',I.day(day,{weekday:'long',year:'numeric',month:'long',day:'numeric'}));
-  if(day.slice(0,7)!==month)classes.push('outside');
-  if(day===shareDay){classes.push('selected');button.setAttribute('aria-selected','true');}
-  if(day===today)button.setAttribute('aria-current','date');
-  if(activity.has(day))classes.push('has-data');
-  button.className=classes.join(' ');
-  button.tabIndex=day===shareCalendarFocus?0:-1;
-  if(day<first||day>today)button.disabled=true;
-  button.addEventListener('click',()=>selectShareDay(day));
-  return button;
-}
-function renderShareCalendarMonths(){
-  const {first,today}=shareBounds(),year=shareCalendarYear,grid=$('share-cal-month-grid'),cells=[];
-  $('share-cal-year-label').textContent=String(year);
-  shareCalendarMonthCells.clear();
-  for(let index=0;index<12;index++){
-    const month=`${year}-${sharePad(index+1)}`,start=month+'-01',button=document.createElement('button');
-    button.type='button';button.className='share-cal-month';button.dataset.month=month;
-    button.textContent=I.month(index+1);button.setAttribute('role','gridcell');
-    button.setAttribute('aria-label',I.day(start,{year:'numeric',month:'long'}));
-    button.tabIndex=month===shareCalendarMonth?0:-1;
-    if(month===shareCalendarMonth)button.setAttribute('aria-selected','true');
-    if(shareMonthEnd(month)<first||start>today)button.disabled=true;
-    button.addEventListener('click',()=>{
-      shareCalendarMonth=month;shareCalendarFocus=shareCalendarDayInMonth(month);
-      renderShareCalendar();toggleShareCalendarMonths(false);
-    });
-    shareCalendarMonthCells.set(month,button);cells.push(button);
+  function close(restore=true){
+    if(!field)return;
+    const trigger=field.trigger;
+    field=null;overlay.hidden=true;trigger.setAttribute('aria-expanded','false');
+    if(restore)trigger.focus();
   }
-  grid.replaceChildren(...cells);
-}
-function toggleShareCalendarMonths(open){
-  const show=open===undefined?!shareCalendarMonthsOpen:open;shareCalendarMonthsOpen=show;
-  $('share-cal-nav').hidden=show;$('share-cal-weekdays').hidden=show;$('share-cal-grid').hidden=show;$('share-cal-months').hidden=!show;$('share-date-hint').hidden=show;
-  if(show){renderShareCalendarMonths();const node=shareCalendarMonthCells.get(shareCalendarMonth)||null;if(node&&!node.disabled)node.focus();}
-  else focusShareCalendarDay(shareCalendarFocus);
-}
-function renderShareCalendar(){
-  if(!data||!shareDay)return;
-  const {first,today}=shareBounds();
-  if(!shareCalendarMonth)shareCalendarMonth=shareDay.slice(0,7);
-  const month=shareCalendarMonth;
-  if(Number(month.slice(0,4))!==shareCalendarYear)shareCalendarYear=Number(month.slice(0,4));
-  $('share-cal-title').textContent=I.day(month+'-01',{year:'numeric',month:'long'});
-  $('share-cal-prev').disabled=shareMonthEnd(shareShiftMonth(month+'-01',-1).slice(0,7))<first;
-  $('share-cal-next').disabled=shareShiftMonth(month+'-01',1).slice(0,7)+'-01'>today;
-  $('share-cal-weekdays').replaceChildren(...I.weekdays().map(name=>{const span=document.createElement('span');span.textContent=name;return span;}));
-  const activity=shareActivityDays(),start=shareSerial(month+'-01'),offset=(new Date(start).getUTCDay()+6)%7,rows=[];
-  shareCalendarCells.clear();
-  for(let row=0;row<6;row++){
-    const line=document.createElement('div');line.className='share-cal-row';line.setAttribute('role','row');
-    for(let column=0;column<7;column++){
-      const day=shareDayOf(start+(row*7+column-offset)*86400000),button=createShareCalendarDay(day,month,first,today,activity);
-      shareCalendarCells.set(day,button);line.append(button);
+  function select(day){
+    if(!field)return;
+    const {first,today}=field.bounds();
+    if(day<first||day>today)return;
+    const commit=field.commit;
+    close();commit(day);
+  }
+  function cell(className,text,label,enabled,focused){
+    const button=document.createElement('button');button.type='button';button.className=className;
+    button.textContent=text;button.setAttribute('role','gridcell');button.setAttribute('aria-label',label);
+    if(!enabled)button.disabled=true;
+    button.tabIndex=enabled&&focused?0:-1;
+    return button;
+  }
+  function render(moveFocus=false){
+    if(!field)return;
+    const {first,today}=field.bounds(),selected=field.value();
+    focusDay=clamp(focusDay,first,today);
+    focusMonth=clamp(focusMonth,first.slice(0,7),today.slice(0,7));
+    const month=focusDay.slice(0,7),year=focusMonth.slice(0,4);
+    const activity=new Set(data.history_days.filter(row=>total(row.counts)>0).map(row=>row.day));
+    const next=JSON.stringify([I.locale,first,today,selected,focusDay,focusMonth,monthMode,...activity]);
+    if(!moveFocus&&signature===next)return;
+    signature=next;
+    const restore=moveFocus||days.contains?.(document.activeElement)||months.contains?.(document.activeElement);
+    $('picker-title').textContent=t(field.title);
+    $('picker-hint').textContent=t(field.hint||'calendar.activity_hint');
+    $('picker-hint').hidden=monthMode;
+    $('date-cal-nav').hidden=monthMode;$('date-cal-weekdays').hidden=monthMode;days.hidden=monthMode;
+    $('date-cal-months').hidden=!monthMode;
+    let focused;
+    if(monthMode){
+      $('date-cal-year-label').textContent=year;
+      $('date-cal-year-prev').disabled=year<=first.slice(0,4);
+      $('date-cal-year-next').disabled=year>=today.slice(0,4);
+      const rows=[];
+      for(let i=0;i<12;i++){
+        if(i%4===0){const row=document.createElement('div');row.className='date-cal-row';row.setAttribute('role','row');rows.push(row);}
+        const key=year+'-'+String(i+1).padStart(2,'0');
+        const button=cell('date-cal-month',I.month(i+1),I.day(key+'-01',{year:'numeric',month:'long'}),key>=first.slice(0,7)&&key<=today.slice(0,7),key===focusMonth);
+        button.dataset.month=key;
+        if(key===selected.slice(0,7))button.setAttribute('aria-selected','true');
+        if(key===focusMonth)focused=button;
+        button.addEventListener('click',()=>{
+          focusDay=clamp(key===month?focusDay:key===selected.slice(0,7)?selected:key+'-01',first,today);
+          monthMode=false;render(true);
+        });
+        rows[rows.length-1].append(button);
+      }
+      months.replaceChildren(...rows);
+    }else{
+      $('date-cal-title').textContent=I.day(month+'-01',{year:'numeric',month:'long'});
+      $('date-cal-prev').disabled=month<=first.slice(0,7);$('date-cal-next').disabled=month>=today.slice(0,7);
+      $('date-cal-weekdays').replaceChildren(...I.weekdays().map(text=>{const span=document.createElement('span');span.textContent=text;return span;}));
+      const rows=[],begin=H.addDays(month+'-01',-H.weekday(month+'-01'));
+      for(let i=0;i<42;i++){
+        if(i%7===0){const row=document.createElement('div');row.className='date-cal-row';row.setAttribute('role','row');rows.push(row);}
+        const day=H.addDays(begin,i),active=activity.has(day);
+        const label=I.day(day,{weekday:'long',year:'numeric',month:'long',day:'numeric'});
+        const button=cell('date-cal-day',String(Number(day.slice(8))),active?label+' · '+t('calendar.active_day'):label,day>=first&&day<=today,day===focusDay);
+        button.dataset.day=day;
+        if(day.slice(0,7)!==month)button.className+=' outside';
+        if(active)button.className+=' has-data';
+        if(day===selected)button.setAttribute('aria-selected','true');
+        if(day===today)button.setAttribute('aria-current','date');
+        if(day===focusDay)focused=button;
+        button.addEventListener('click',()=>select(day));rows[rows.length-1].append(button);
+      }
+      days.replaceChildren(...rows);
     }
-    rows.push(line);
+    if(restore)focused?.focus();
   }
-  $('share-cal-grid').replaceChildren(...rows);
-  if(shareCalendarMonthsOpen)renderShareCalendarMonths();
-  else if(!shareCalendarHasFocus())focusShareCalendarDay(shareCalendarFocus);
+  function moveDay(day){
+    const {first,today}=field.bounds();
+    if(day<first||day>today)return;
+    focusDay=day;focusMonth=day.slice(0,7);render(true);
+  }
+  function moveMonth(amount){
+    const {first,today}=field.bounds();
+    const key=shiftMonth(focusMonth+'-01',amount).slice(0,7);
+    focusMonth=clamp(key,first.slice(0,7),today.slice(0,7));render(true);
+  }
+  function turnPage(amount){
+    const {first,today}=field.bounds();
+    moveDay(clamp(shiftMonth(focusDay,amount),first,today));
+  }
+  $('date-cal-title').addEventListener('click',()=>{monthMode=true;focusMonth=focusDay.slice(0,7);render(true);});
+  $('date-cal-prev').addEventListener('click',()=>turnPage(-1));$('date-cal-next').addEventListener('click',()=>turnPage(1));
+  $('date-cal-year-prev').addEventListener('click',()=>moveMonth(-12));$('date-cal-year-next').addEventListener('click',()=>moveMonth(12));
+  months.addEventListener('keydown',event=>{
+    const amount={ArrowLeft:-1,ArrowRight:1,ArrowUp:-4,ArrowDown:4,PageUp:-12,PageDown:12}[event.key];
+    if(amount){event.preventDefault();moveMonth(amount);}
+  });
+  days.addEventListener('keydown',event=>{
+    const delta={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7,Home:-H.weekday(focusDay),End:6-H.weekday(focusDay)}[event.key];
+    if(delta!==undefined){event.preventDefault();moveDay(H.addDays(focusDay,delta));}
+    else if(event.key==='PageUp'||event.key==='PageDown'){event.preventDefault();moveDay(shiftMonth(focusDay,event.key==='PageUp'?-1:1));}
+  });
+  $('picker-close').addEventListener('click',()=>close());$('picker-cancel').addEventListener('click',()=>close());
+  $('picker-today').addEventListener('click',()=>{if(field)select(field.bounds().today);});
+  overlay.addEventListener('click',event=>{if(event.target===overlay)close();});
+  overlay.addEventListener('keydown',event=>{
+    if(event.key==='Escape'){event.preventDefault();close();}
+    if(event.key!=='Tab')return;
+    const first=$('picker-close'),last=$('picker-today');
+    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+    if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+  });
+  function bind(options){
+    const {trigger}=options;
+    trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-controls',overlay.id);trigger.setAttribute('aria-expanded','false');
+    trigger.addEventListener('click',()=>{
+      if(!data||!options.value())return;
+      close(false);Dropdowns.closeAll();field=options;
+      focusDay=field.value();focusMonth=focusDay.slice(0,7);monthMode=false;
+      overlay.hidden=false;trigger.setAttribute('aria-expanded','true');render(true);
+    });
+  }
+  return {bind,close,refresh:render};
 }
-function openShareCalendar(){
-  if(!data||!shareDay)return;
-  Dropdowns.closeAll();
-  shareCalendarPreviousFocus=document.activeElement;
-  shareCalendarFocus=shareDay;shareCalendarMonth=shareDay.slice(0,7);shareCalendarYear=Number(shareDay.slice(0,4));shareCalendarMonthsOpen=false;
-  $('share-date-overlay').hidden=false;shareCalendarOpen=true;
-  $('share-date-trigger').setAttribute('aria-expanded','true');
-  toggleShareCalendarMonths(false);renderShareCalendar();
-}
-function closeShareCalendar(restoreFocus=true){
-  if(!shareCalendarOpen)return;
-  shareCalendarOpen=false;
-  $('share-date-overlay').hidden=true;
-  $('share-date-trigger').setAttribute('aria-expanded','false');
-  if(restoreFocus&&shareCalendarPreviousFocus&&shareCalendarPreviousFocus.focus)shareCalendarPreviousFocus.focus();
-  else{const trigger=$('share-date-trigger');if(trigger.focus)trigger.focus();}
-}
-function selectShareDay(day){
-  const {first,today}=shareBounds();
-  if(day<first||day>today)return;
-  shareDay=day;shareFollowsToday=day===today;shareCalendarFocus=day;
-  closeShareCalendar();renderShareCard();
-}
+const datePicker=createDatePicker();
+window.ClickPulseDatePicker=datePicker;
+datePicker.bind({trigger:$('share-date-trigger'),title:'share.date',hint:'share.date_hint',value:()=>shareDay,bounds:shareBounds,
+  commit(day){shareDay=day;shareFollowsToday=day===shareBounds().today;renderShareCard();}});
 function updateShareDates(){
   const {first,today}=shareBounds();
   if(!shareDay||shareDay<first||shareDay>today)shareFollowsToday=true;
@@ -878,7 +896,6 @@ function updateShareDates(){
   trigger.setAttribute('aria-label',`${t('share.date')}: ${label}`);
   trigger.title=label;
   $('share-today').setAttribute('aria-pressed',String(shareFollowsToday));
-  if(shareCalendarOpen)renderShareCalendar();
 }
 function syncShareControls(){
   $('share-period').value=sharePeriod;Dropdowns.sync('share-period');
@@ -907,56 +924,6 @@ async function exportShare(action){
   catch(error){console.error('Share card export failed:',error);window.receiveShareExport({status:'error'});}
 }
 $('share-period').addEventListener('change',event=>{sharePeriod=event.target.value;renderShareCard();});
-$('share-date-trigger').addEventListener('click',()=>{if(shareCalendarOpen)closeShareCalendar();else openShareCalendar();});
-$('share-date-close').addEventListener('click',()=>closeShareCalendar());
-$('share-date-cancel').addEventListener('click',()=>closeShareCalendar());
-$('share-date-today').addEventListener('click',()=>selectShareDay(shareBounds().today));
-$('share-cal-title').addEventListener('click',()=>toggleShareCalendarMonths());
-$('share-cal-prev').addEventListener('click',()=>{shareCalendarMonth=shareShiftMonth(shareCalendarMonth+'-01',-1).slice(0,7);shareCalendarFocus=shareCalendarDayInMonth(shareCalendarMonth);renderShareCalendar();focusShareCalendarDay(shareCalendarFocus);});
-$('share-cal-next').addEventListener('click',()=>{shareCalendarMonth=shareShiftMonth(shareCalendarMonth+'-01',1).slice(0,7);shareCalendarFocus=shareCalendarDayInMonth(shareCalendarMonth);renderShareCalendar();focusShareCalendarDay(shareCalendarFocus);});
-$('share-cal-year-prev').addEventListener('click',()=>{shareCalendarYear--;renderShareCalendarMonths();focusShareCalendarMonth(shareCalendarMonth);});
-$('share-cal-year-next').addEventListener('click',()=>{shareCalendarYear++;renderShareCalendarMonths();focusShareCalendarMonth(shareCalendarMonth);});
-$('share-cal-grid').addEventListener('keydown',event=>{
-  if(!shareCalendarOpen)return;
-  const {first,today}=shareBounds(),dow=(new Date(shareSerial(shareCalendarFocus)).getUTCDay()+6)%7;
-  let target='';
-  if(event.key==='ArrowLeft')target=shareShiftDay(shareCalendarFocus,-1);
-  else if(event.key==='ArrowRight')target=shareShiftDay(shareCalendarFocus,1);
-  else if(event.key==='ArrowUp')target=shareShiftDay(shareCalendarFocus,-7);
-  else if(event.key==='ArrowDown')target=shareShiftDay(shareCalendarFocus,7);
-  else if(event.key==='PageUp')target=shareShiftMonth(shareCalendarFocus,-1);
-  else if(event.key==='PageDown')target=shareShiftMonth(shareCalendarFocus,1);
-  else if(event.key==='Home')target=shareShiftDay(shareCalendarFocus,-dow);
-  else if(event.key==='End')target=shareShiftDay(shareCalendarFocus,6-dow);
-  else return;
-  event.preventDefault();
-  if(target<first||target>today)return;
-  shareCalendarFocus=target;shareCalendarMonth=target.slice(0,7);
-  renderShareCalendar();focusShareCalendarDay(target);
-});
-$('share-cal-month-grid').addEventListener('keydown',event=>{
-  if(!shareCalendarMonthsOpen)return;
-  const cells=Array.from(shareCalendarMonthCells.values()),index=cells.indexOf(document.activeElement);
-  let next=-1;
-  if(event.key==='ArrowLeft')next=index-1;else if(event.key==='ArrowRight')next=index+1;
-  else if(event.key==='ArrowUp')next=index-4;else if(event.key==='ArrowDown')next=index+4;
-  else if(event.key==='PageUp'){shareCalendarYear--;renderShareCalendarMonths();focusShareCalendarMonth(shareCalendarMonth);event.preventDefault();return;}
-  else if(event.key==='PageDown'){shareCalendarYear++;renderShareCalendarMonths();focusShareCalendarMonth(shareCalendarMonth);event.preventDefault();return;}
-  else return;
-  event.preventDefault();
-  const node=cells[next];
-  if(node&&!node.disabled)node.focus();
-});
-$('share-date-overlay').addEventListener('click',event=>{if(event.target===$('share-date-overlay'))closeShareCalendar();});
-$('share-date-overlay').addEventListener('keydown',event=>{
-  if(event.key==='Escape'){event.preventDefault();closeShareCalendar();return;}
-  if(event.key!=='Tab')return;
-  const overlay=$('share-date-overlay'),all=overlay.querySelectorAll?Array.from(overlay.querySelectorAll('button:not([disabled])')):[];
-  if(!all.length)return;
-  const first=all[0],last=all[all.length-1];
-  if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
-  else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
-});
 $('share-today').addEventListener('click',()=>{shareFollowsToday=true;renderShareCard();});
 $('share-theme').addEventListener('change',event=>{shareSettings.theme=event.target.value;saveShareSettings();});
 for(const button of document.querySelectorAll('[data-share-ratio]'))button.addEventListener('click',()=>{shareSettings.ratio=button.dataset.shareRatio;saveShareSettings();});
@@ -1042,7 +1009,7 @@ for(const link of settingsLinks)link.addEventListener('click',()=>{
   target.scrollIntoView({block:'start',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 });
 document.querySelectorAll('nav button[data-page]').forEach(button=>button.addEventListener('click',()=>{
-  Dropdowns.closeAll();closeShareCalendar(false);
+  Dropdowns.closeAll();datePicker.close(false);
   const previousPage=page;page=button.dataset.page;
   document.querySelectorAll('nav button[data-page]').forEach(b=>b.classList.toggle('selected',b===button));
   document.querySelectorAll('.page').forEach(el=>el.hidden=el.id!==page);
@@ -1124,6 +1091,7 @@ window.receive=snapshot=>{
   }else if(page==='share'){
     renderShareCard();
   }
+  datePicker.refresh();
   hudTooltip.sync();
 };
 function renderPermission(){
@@ -1260,46 +1228,61 @@ function renderDonut(counts){
 function createDateFilter(name,initial){
   const select=$(name+'-range-select'),editor=$(name+'-dates');
   let value=initial,optionsKey='',editing=false;
-  function dateField(key){
-    const label=document.createElement('label'),caption=document.createElement('span'),input=document.createElement('input');
-    caption.dataset.i18n=key;caption.textContent=t(key);
-    input.type='date';input.required=true;label.append(caption,input);editor.append(label);return input;
+  let draft=null;
+  function limits(){
+    const today=data.now.slice(0,10),recent=H.addDays(today,-89),first=data.history_days[0]?.day;
+    return {first:first&&first<recent?first:recent,today};
   }
-  const start=dateField('chart.from'),end=dateField('chart.to');
+  function dateField(endpoint,key){
+    const label=document.createElement('label'),caption=document.createElement('span'),trigger=document.createElement('button'),text=document.createElement('span');
+    caption.dataset.i18n=key;caption.textContent=t(key);
+    trigger.type='button';trigger.className='date-trigger';trigger.id=name+'-'+endpoint;
+    if(endpoint==='end'){label.setAttribute('aria-live','polite');label.setAttribute('aria-atomic','true');}
+    trigger.append(text);label.append(caption,trigger);editor.append(label);
+    datePicker.bind({trigger,title:key,value:()=>draft?.[endpoint],
+      bounds:()=>endpoint==='end'?{first:draft.start,today:limits().today}:limits(),
+      commit(day){draft[endpoint]=day;syncDraft();}});
+    return trigger;
+  }
+  const start=dateField('start','chart.from'),end=dateField('end','chart.to');
+  function syncDraft(){
+    const {first,today}=limits();
+    draft.start=draft.start<first?first:draft.start>today?today:draft.start;
+    draft.end=draft.end<draft.start?draft.start:draft.end>today?today:draft.end;
+    for(const [trigger,day,key] of [[start,draft.start,'chart.from'],[end,draft.end,'chart.to']]){
+      const value=I.day(day,{year:'numeric',month:'short',day:'numeric'});
+      if(trigger.firstElementChild.textContent!==value)trigger.firstElementChild.textContent=value;
+      trigger.setAttribute('aria-label',t(key)+': '+value);
+    }
+  }
   function button(type,key){
     const el=document.createElement('button');el.type=type;el.className='button';el.dataset.i18n=key;el.textContent=t(key);editor.append(el);return el;
   }
   button('submit','chart.apply');
   const cancel=button('button','action.cancel');
-  function limits(){
-    const today=data.now.slice(0,10),recent=H.addDays(today,-89),first=data.history_days[0]?.day;
-    start.min=first&&first<recent?first:recent;start.max=today;
-    end.min=start.value||start.min;end.max=today;
-  }
-  function close(){editor.hidden=true;editing=false;optionsKey='';sync();$(select.id+'-trigger')?.focus();}
+  function close(){draft=null;editor.hidden=true;editing=false;optionsKey='';sync();$(select.id+'-trigger')?.focus();}
   function commit(next){
-    value=next;optionsKey='';editing=false;editor.hidden=true;if(name==='history')historyPage=0;
+    value=next;draft=null;optionsKey='';editing=false;editor.hidden=true;if(name==='history')historyPage=0;
     window.receive(data);
   }
   select.addEventListener('change',()=>{
     if(!data)return;
     if(select.value==='custom'){
-      const bounds=H.bounds(data.history_days,data.now.slice(0,10),value);
-      start.value=bounds.start;end.value=bounds.end;limits();editor.hidden=false;editing=true;
+      draft=H.bounds(data.history_days,data.now.slice(0,10),value);
+      syncDraft();editor.hidden=false;editing=true;
       select.value='custom';Dropdowns.sync(select);
       // The dropdown restores its trigger after committing a pointer selection.
       Promise.resolve().then(()=>{if(!editor.hidden)start.focus();});
     }else if(select.value==='applied')close();else commit(select.value);
   });
-  start.addEventListener('input',limits);
   editor.addEventListener('submit',event=>{
-    event.preventDefault();limits();if(!editor.reportValidity())return;
-    commit({start:start.value,end:end.value});close();
+    event.preventDefault();if(!draft)return;
+    syncDraft();commit({...draft});close();
   });
   cancel.addEventListener('click',close);
   editor.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();close();}});
   function sync(){
-    if(!editor.hidden)limits();
+    if(draft)syncDraft();
     const years=H.years(data.history_days),custom=typeof value==='object';
     if(!custom&&/^\d{4}$/.test(value)&&!years.includes(value))value=initial;
     const key=JSON.stringify([I.locale,years,value,custom?data.now.slice(0,10):null]);if(key===optionsKey)return;

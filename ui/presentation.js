@@ -27,7 +27,7 @@
     }
     window.requestClose=()=>{
       if(!overlay.hidden)return;
-      Dropdowns.closeAll();previousFocus=document.activeElement;
+      Dropdowns.closeAll();window.ClickPulseDatePicker?.close(false);previousFocus=document.activeElement;
       remember.checked=false;overlay.hidden=false;
       for(const surface of surfaces)surface.inert=true;
       $('close-hide').focus();
@@ -63,7 +63,7 @@
       if(next.close_action){$('close-action-select').value=next.close_action;Dropdowns.sync('close-action-select');}
     }
     document.body.classList.toggle('compact',view.compact);
-    if(view.compact||!view.visible)Dropdowns.closeAll();
+    if(view.compact||!view.visible){Dropdowns.closeAll();window.ClickPulseDatePicker?.close(false);}
     $('mini-widget').hidden=!view.compact;
     window.updateSportActivity?.();
     $('mini-pin').setAttribute('aria-pressed',String(view.pinned));
