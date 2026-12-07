@@ -430,6 +430,7 @@ html[data-platform="windows"] header,html[data-platform="linux"] header {z-index
 #leaderboard-sync.is-loading::before {content:"";width:11px;height:11px;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:leaderboard-spin .65s linear infinite}
 @keyframes leaderboard-spin {to{transform:rotate(360deg)}}
 .leaderboard-period-segments {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-color:color-mix(in srgb,var(--blue) 12%,var(--line));border-radius:7px;padding:3px;background:color-mix(in srgb,var(--blue) 5%,var(--surface))}
+.leaderboard-period-segments[data-count="2"] {grid-template-columns:repeat(2,minmax(0,1fr))}
 #leaderboard-period-segments>button {position:relative;min-width:0;min-height:28px;padding-inline:10px;background:transparent;box-shadow:none;transition:background-color .16s,box-shadow .16s}
 #leaderboard-period-segments>button:hover:not(.selected):not(:disabled) {background:color-mix(in srgb,var(--blue) 7%,var(--surface))}
 #leaderboard-period-segments>button.selected {background:var(--surface);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 38%,var(--line)),0 1px 4px #17376312}

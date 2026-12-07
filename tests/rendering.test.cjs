@@ -1333,6 +1333,25 @@ test('a failed cumulative request reports inside the board instead of claiming n
   assert.equal(a.get('leaderboard-empty').hidden,false);
   assert.equal(a.get('leaderboard-count').textContent,'0 / 0 shown');
 });
+test('a server without the cumulative board hides the tab instead of failing every click',()=>{
+  const a=app(),sent=[];a.window.ipc.postMessage=message=>sent.push(JSON.parse(message));
+  const today={profile:{joined:true,nickname:'Luo',member_id:'self'},board:{period:'today',page:1,total_pages:1,total_entries:1,self_rank:1,starts_on:'2026-11-16',ends_on:'2026-11-16',entries:[{rank:1,member_id:'self',nickname:'Luo',role:'developer',keyboard:4,mouse:2,total:6,is_self:true}],honor_rules:null,devices:[]}};
+  a.window.receiveLeaderboard(today);a.window.receiveLeaderboard(today);
+  a.leaderboardPeriods[2].fire();const requestId=sent[sent.length-1].request_id;
+  assert.equal(sent[sent.length-1].period,'all');
+  a.window.receiveLeaderboardError(requestId,'leaderboard_server_invalid_request');
+  assert.equal(a.leaderboardPeriods[2].hidden,true,'the unsupported tab is removed');
+  assert.equal(a.get('leaderboard-period-segments').dataset.count,'2','the strip keeps two equal segments');
+  assert.equal(a.get('leaderboard-period-segments').dataset.period,'today','the reader lands on a board that works');
+  assert.equal(a.get('leaderboard-board').dataset.period,'today');
+  assert.equal(sent[sent.length-1].period,'today','the supported board is requested immediately');
+  assert.equal(a.get('toast').textContent,messages.en['leaderboard.all_unavailable']);
+  assert.equal(a.get('toast').hidden,false);
+  assert.equal(a.get('leaderboard-error').hidden,true,'the upgrade prompt is not shown to someone who already updated');
+  assert.equal(a.get('leaderboard-empty').hidden,true);
+  a.window.receiveLeaderboard({...today,board:{...today.board,period:'today',page:1}});
+  assert.equal(a.leaderboardPeriods[2].hidden,true,'a later dated response keeps the tab hidden');
+});
 test('recovery codes still surface when a dated board arrives on the cumulative tab',()=>{
   const a=app(),sent=[];a.window.ipc.postMessage=message=>sent.push(JSON.parse(message));
   const entries=[
