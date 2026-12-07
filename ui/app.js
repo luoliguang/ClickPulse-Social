@@ -734,21 +734,151 @@ window.setInterfaceTimeZone=value=>{
   }catch{window.toast(t('settings.timezone_unavailable'));return false;}
 };
 let shareSettings=ClickPulseShare.normalizeSettings(),shareDay='',sharePeriod='day',shareFollowsToday=true,shareExportBusy=false;
+let shareCalendarOpen=false,shareCalendarMonthsOpen=false,shareCalendarMonth='',shareCalendarYear=0,shareCalendarFocus='',shareCalendarPreviousFocus=null;
+const shareCalendarCells=new Map(),shareCalendarMonthCells=new Map();
 const shareControlIds={show_keyboard:'share-keyboard',show_mouse:'share-mouse',show_peak:'share-peak',show_qr:'share-qr',show_brand:'share-brand',privacy:'share-privacy'};
 function shareCopy(){
   const time=value=>I.date(value,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   return {number:n,date:value=>I.day(value,{year:'numeric',month:'long',day:'numeric'}),period_range:(start,end)=>I.day(start,{month:'short',day:'numeric'})+' – '+I.day(end,{month:'short',day:'numeric'}),period_signature:(days,avg)=>t('share.period_signature',{days,avg}),keyboard:t('common.keyboard'),mouse:t('common.mouse'),peak:(start,end)=>t('share.peak_value',{start:time(start),end:time(end)}),streak:t('share.streak'),days:count=>t('share.days',{count}),scan:t('share.scan'),local_only:t('share.local_only'),total_label:t('share.total_label'),private_total:t('share.private_total'),private_hint:t('share.private_hint'),live_signature:t('share.live_signature'),daily_signature:t('share.daily_signature'),chart_title:t('share.chart_title'),yesterday:t('share.yesterday'),weekly:t('share.weekly'),aria:t('share.card_aria',{date:shareDay})};
 }
+function sharePad(value){return String(value).padStart(2,'0');}
+function shareSerial(day){const parts=day.split('-');return Date.UTC(Number(parts[0]),Number(parts[1])-1,Number(parts[2]));}
+function shareDayOf(ms){const date=new Date(ms);return `${date.getUTCFullYear()}-${sharePad(date.getUTCMonth()+1)}-${sharePad(date.getUTCDate())}`;}
+function shareShiftDay(day,days){return shareDayOf(shareSerial(day)+days*86400000);}
+function shareShiftMonth(day,months){const parts=day.split('-').map(Number),date=new Date(Date.UTC(parts[0],parts[1]-1+months,1)),last=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate();return `${date.getUTCFullYear()}-${sharePad(date.getUTCMonth()+1)}-${sharePad(Math.min(parts[2],last))}`;}
+function shareMonthEnd(month){const parts=month.split('-').map(Number);return shareDayOf(Date.UTC(parts[0],parts[1],0));}
+function shareBounds(){
+  const today=data&&data.now?data.now.slice(0,10):'';
+  const first=(data&&data.history_days?data.history_days:[]).reduce((min,row)=>row.day<min?row.day:min,today);
+  return {first,today};
+}
+function shareActivityDays(){
+  const days=new Set();
+  for(const row of data&&data.history_days?data.history_days:[]){
+    const counts=row.counts||{};
+    if(Number(counts.keyboard||0)+Number(counts.mouse||0)>0)days.add(row.day);
+  }
+  return days;
+}
+function shareCalendarHasFocus(){
+  const overlay=$('share-date-overlay'),active=document.activeElement;
+  return !!(overlay.contains&&active&&overlay.contains(active));
+}
+function focusShareCalendarDay(day){
+  const node=shareCalendarCells.get(day);
+  if(node)node.focus();
+}
+function focusShareCalendarMonth(month){
+  const node=shareCalendarMonthCells.get(month);
+  if(node&&!node.disabled)node.focus();
+}
+function shareCalendarDayInMonth(month){
+  const {first,today}=shareBounds(),start=month+'-01',end=shareMonthEnd(month);
+  if(shareCalendarFocus&&shareCalendarFocus.slice(0,7)===month)return shareCalendarFocus;
+  if(shareDay.slice(0,7)===month)return shareDay;
+  if(today.slice(0,7)===month)return today;
+  const min=first>start?first:start,max=today<end?today:end;
+  return min<=max?min:start;
+}
+function createShareCalendarDay(day,month,first,today,activity){
+  const button=document.createElement('button'),classes=['share-cal-day'];
+  button.type='button';button.dataset.day=day;button.textContent=String(Number(day.slice(8,10)));
+  button.setAttribute('role','gridcell');
+  button.setAttribute('aria-label',I.day(day,{weekday:'long',year:'numeric',month:'long',day:'numeric'}));
+  if(day.slice(0,7)!==month)classes.push('outside');
+  if(day===shareDay){classes.push('selected');button.setAttribute('aria-selected','true');}
+  if(day===today)button.setAttribute('aria-current','date');
+  if(activity.has(day))classes.push('has-data');
+  button.className=classes.join(' ');
+  button.tabIndex=day===shareCalendarFocus?0:-1;
+  if(day<first||day>today)button.disabled=true;
+  button.addEventListener('click',()=>selectShareDay(day));
+  return button;
+}
+function renderShareCalendarMonths(){
+  const {first,today}=shareBounds(),year=shareCalendarYear,grid=$('share-cal-month-grid'),cells=[];
+  $('share-cal-year-label').textContent=String(year);
+  shareCalendarMonthCells.clear();
+  for(let index=0;index<12;index++){
+    const month=`${year}-${sharePad(index+1)}`,start=month+'-01',button=document.createElement('button');
+    button.type='button';button.className='share-cal-month';button.dataset.month=month;
+    button.textContent=I.month(index+1);button.setAttribute('role','gridcell');
+    button.setAttribute('aria-label',I.day(start,{year:'numeric',month:'long'}));
+    button.tabIndex=month===shareCalendarMonth?0:-1;
+    if(month===shareCalendarMonth)button.setAttribute('aria-selected','true');
+    if(shareMonthEnd(month)<first||start>today)button.disabled=true;
+    button.addEventListener('click',()=>{
+      shareCalendarMonth=month;shareCalendarFocus=shareCalendarDayInMonth(month);
+      renderShareCalendar();toggleShareCalendarMonths(false);
+    });
+    shareCalendarMonthCells.set(month,button);cells.push(button);
+  }
+  grid.replaceChildren(...cells);
+}
+function toggleShareCalendarMonths(open){
+  const show=open===undefined?!shareCalendarMonthsOpen:open;shareCalendarMonthsOpen=show;
+  $('share-cal-nav').hidden=show;$('share-cal-weekdays').hidden=show;$('share-cal-grid').hidden=show;$('share-cal-months').hidden=!show;$('share-date-hint').hidden=show;
+  if(show){renderShareCalendarMonths();const node=shareCalendarMonthCells.get(shareCalendarMonth)||null;if(node&&!node.disabled)node.focus();}
+  else focusShareCalendarDay(shareCalendarFocus);
+}
+function renderShareCalendar(){
+  if(!data||!shareDay)return;
+  const {first,today}=shareBounds();
+  if(!shareCalendarMonth)shareCalendarMonth=shareDay.slice(0,7);
+  const month=shareCalendarMonth;
+  if(Number(month.slice(0,4))!==shareCalendarYear)shareCalendarYear=Number(month.slice(0,4));
+  $('share-cal-title').textContent=I.day(month+'-01',{year:'numeric',month:'long'});
+  $('share-cal-prev').disabled=shareMonthEnd(shareShiftMonth(month+'-01',-1).slice(0,7))<first;
+  $('share-cal-next').disabled=shareShiftMonth(month+'-01',1).slice(0,7)+'-01'>today;
+  $('share-cal-weekdays').replaceChildren(...I.weekdays().map(name=>{const span=document.createElement('span');span.textContent=name;return span;}));
+  const activity=shareActivityDays(),start=shareSerial(month+'-01'),offset=(new Date(start).getUTCDay()+6)%7,rows=[];
+  shareCalendarCells.clear();
+  for(let row=0;row<6;row++){
+    const line=document.createElement('div');line.className='share-cal-row';line.setAttribute('role','row');
+    for(let column=0;column<7;column++){
+      const day=shareDayOf(start+(row*7+column-offset)*86400000),button=createShareCalendarDay(day,month,first,today,activity);
+      shareCalendarCells.set(day,button);line.append(button);
+    }
+    rows.push(line);
+  }
+  $('share-cal-grid').replaceChildren(...rows);
+  if(shareCalendarMonthsOpen)renderShareCalendarMonths();
+  else if(!shareCalendarHasFocus())focusShareCalendarDay(shareCalendarFocus);
+}
+function openShareCalendar(){
+  if(!data||!shareDay)return;
+  Dropdowns.closeAll();
+  shareCalendarPreviousFocus=document.activeElement;
+  shareCalendarFocus=shareDay;shareCalendarMonth=shareDay.slice(0,7);shareCalendarYear=Number(shareDay.slice(0,4));shareCalendarMonthsOpen=false;
+  $('share-date-overlay').hidden=false;shareCalendarOpen=true;
+  $('share-date-trigger').setAttribute('aria-expanded','true');
+  toggleShareCalendarMonths(false);renderShareCalendar();
+}
+function closeShareCalendar(restoreFocus=true){
+  if(!shareCalendarOpen)return;
+  shareCalendarOpen=false;
+  $('share-date-overlay').hidden=true;
+  $('share-date-trigger').setAttribute('aria-expanded','false');
+  if(restoreFocus&&shareCalendarPreviousFocus&&shareCalendarPreviousFocus.focus)shareCalendarPreviousFocus.focus();
+  else{const trigger=$('share-date-trigger');if(trigger.focus)trigger.focus();}
+}
+function selectShareDay(day){
+  const {first,today}=shareBounds();
+  if(day<first||day>today)return;
+  shareDay=day;shareFollowsToday=day===today;shareCalendarFocus=day;
+  closeShareCalendar();renderShareCard();
+}
 function updateShareDates(){
-  const input=$('share-date'),today=data.now.slice(0,10);
-  const first=(data.history_days||[]).reduce((min,row)=>row.day<min?row.day:min,today);
-  if(input.min!==first)input.min=first;
-  if(input.max!==today)input.max=today;
-  if(shareDay<first||shareDay>today)shareFollowsToday=true;
+  const {first,today}=shareBounds();
+  if(!shareDay||shareDay<first||shareDay>today)shareFollowsToday=true;
   if(shareFollowsToday)shareDay=today;
-  if(document.activeElement!==input||input.dataset.applied!==shareDay)input.value=shareDay;
-  input.dataset.applied=shareDay;
+  const dateText=I.day(shareDay,{year:'numeric',month:'long',day:'numeric'});
+  const label=shareFollowsToday?`${t('metric.today')} · ${dateText}`:dateText,value=$('share-date-value'),trigger=$('share-date-trigger');
+  if(value.textContent!==label)value.textContent=label;
+  trigger.setAttribute('aria-label',`${t('share.date')}: ${label}`);
+  trigger.title=label;
   $('share-today').setAttribute('aria-pressed',String(shareFollowsToday));
+  if(shareCalendarOpen)renderShareCalendar();
 }
 function syncShareControls(){
   $('share-period').value=sharePeriod;Dropdowns.sync('share-period');
@@ -777,13 +907,56 @@ async function exportShare(action){
   catch(error){console.error('Share card export failed:',error);window.receiveShareExport({status:'error'});}
 }
 $('share-period').addEventListener('change',event=>{sharePeriod=event.target.value;renderShareCard();});
-$('share-date').addEventListener('change',event=>{
-  const input=event.target;
-  if(!data||!input.value)return;
-  if(input.validity?.valid===false||input.value<input.min||input.value>input.max){input.reportValidity?.();return;}
-  shareDay=input.value;shareFollowsToday=shareDay===input.max;renderShareCard();
+$('share-date-trigger').addEventListener('click',()=>{if(shareCalendarOpen)closeShareCalendar();else openShareCalendar();});
+$('share-date-close').addEventListener('click',()=>closeShareCalendar());
+$('share-date-cancel').addEventListener('click',()=>closeShareCalendar());
+$('share-date-today').addEventListener('click',()=>selectShareDay(shareBounds().today));
+$('share-cal-title').addEventListener('click',()=>toggleShareCalendarMonths());
+$('share-cal-prev').addEventListener('click',()=>{shareCalendarMonth=shareShiftMonth(shareCalendarMonth+'-01',-1).slice(0,7);shareCalendarFocus=shareCalendarDayInMonth(shareCalendarMonth);renderShareCalendar();focusShareCalendarDay(shareCalendarFocus);});
+$('share-cal-next').addEventListener('click',()=>{shareCalendarMonth=shareShiftMonth(shareCalendarMonth+'-01',1).slice(0,7);shareCalendarFocus=shareCalendarDayInMonth(shareCalendarMonth);renderShareCalendar();focusShareCalendarDay(shareCalendarFocus);});
+$('share-cal-year-prev').addEventListener('click',()=>{shareCalendarYear--;renderShareCalendarMonths();focusShareCalendarMonth(shareCalendarMonth);});
+$('share-cal-year-next').addEventListener('click',()=>{shareCalendarYear++;renderShareCalendarMonths();focusShareCalendarMonth(shareCalendarMonth);});
+$('share-cal-grid').addEventListener('keydown',event=>{
+  if(!shareCalendarOpen)return;
+  const {first,today}=shareBounds(),dow=(new Date(shareSerial(shareCalendarFocus)).getUTCDay()+6)%7;
+  let target='';
+  if(event.key==='ArrowLeft')target=shareShiftDay(shareCalendarFocus,-1);
+  else if(event.key==='ArrowRight')target=shareShiftDay(shareCalendarFocus,1);
+  else if(event.key==='ArrowUp')target=shareShiftDay(shareCalendarFocus,-7);
+  else if(event.key==='ArrowDown')target=shareShiftDay(shareCalendarFocus,7);
+  else if(event.key==='PageUp')target=shareShiftMonth(shareCalendarFocus,-1);
+  else if(event.key==='PageDown')target=shareShiftMonth(shareCalendarFocus,1);
+  else if(event.key==='Home')target=shareShiftDay(shareCalendarFocus,-dow);
+  else if(event.key==='End')target=shareShiftDay(shareCalendarFocus,6-dow);
+  else return;
+  event.preventDefault();
+  if(target<first||target>today)return;
+  shareCalendarFocus=target;shareCalendarMonth=target.slice(0,7);
+  renderShareCalendar();focusShareCalendarDay(target);
 });
-$('share-date').addEventListener('blur',()=>{$('share-date').value=shareDay;});
+$('share-cal-month-grid').addEventListener('keydown',event=>{
+  if(!shareCalendarMonthsOpen)return;
+  const cells=Array.from(shareCalendarMonthCells.values()),index=cells.indexOf(document.activeElement);
+  let next=-1;
+  if(event.key==='ArrowLeft')next=index-1;else if(event.key==='ArrowRight')next=index+1;
+  else if(event.key==='ArrowUp')next=index-4;else if(event.key==='ArrowDown')next=index+4;
+  else if(event.key==='PageUp'){shareCalendarYear--;renderShareCalendarMonths();focusShareCalendarMonth(shareCalendarMonth);event.preventDefault();return;}
+  else if(event.key==='PageDown'){shareCalendarYear++;renderShareCalendarMonths();focusShareCalendarMonth(shareCalendarMonth);event.preventDefault();return;}
+  else return;
+  event.preventDefault();
+  const node=cells[next];
+  if(node&&!node.disabled)node.focus();
+});
+$('share-date-overlay').addEventListener('click',event=>{if(event.target===$('share-date-overlay'))closeShareCalendar();});
+$('share-date-overlay').addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();closeShareCalendar();return;}
+  if(event.key!=='Tab')return;
+  const overlay=$('share-date-overlay'),all=overlay.querySelectorAll?Array.from(overlay.querySelectorAll('button:not([disabled])')):[];
+  if(!all.length)return;
+  const first=all[0],last=all[all.length-1];
+  if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+  else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+});
 $('share-today').addEventListener('click',()=>{shareFollowsToday=true;renderShareCard();});
 $('share-theme').addEventListener('change',event=>{shareSettings.theme=event.target.value;saveShareSettings();});
 for(const button of document.querySelectorAll('[data-share-ratio]'))button.addEventListener('click',()=>{shareSettings.ratio=button.dataset.shareRatio;saveShareSettings();});
@@ -869,7 +1042,7 @@ for(const link of settingsLinks)link.addEventListener('click',()=>{
   target.scrollIntoView({block:'start',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 });
 document.querySelectorAll('nav button[data-page]').forEach(button=>button.addEventListener('click',()=>{
-  Dropdowns.closeAll();
+  Dropdowns.closeAll();closeShareCalendar(false);
   const previousPage=page;page=button.dataset.page;
   document.querySelectorAll('nav button[data-page]').forEach(b=>b.classList.toggle('selected',b===button));
   document.querySelectorAll('.page').forEach(el=>el.hidden=el.id!==page);
